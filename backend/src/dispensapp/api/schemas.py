@@ -1,0 +1,214 @@
+"""Request/response bodies. Kept separate from tables so the API can evolve on its own."""
+
+from datetime import date, datetime
+
+from pydantic import BaseModel, Field
+
+from ..models import ItemSource, RecipeStatus, RecurringMode, SourceType
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class UserOut(BaseModel):
+    id: int
+    username: str
+    display_name: str
+    has_api_token: bool
+
+
+class TokenOut(BaseModel):
+    token: str
+
+
+class ProductOut(BaseModel):
+    id: int
+    name: str
+    label: str
+    aisle: str | None
+    is_pantry_staple: bool
+
+
+class ProductPatch(BaseModel):
+    label: str | None = None
+    aisle: str | None = None
+    is_pantry_staple: bool | None = None
+
+
+class IngredientIn(BaseModel):
+    name: str = Field(min_length=1, description="Product name, e.g. 'ceci'")
+    qty: float | None = Field(default=None, ge=0)
+    unit: str | None = None
+    note: str | None = None
+    raw_text: str | None = None
+    aisle: str | None = Field(default=None, description="Supermarket aisle hint for new products")
+
+
+class RecipeIn(BaseModel):
+    title: str = Field(min_length=1)
+    source_type: SourceType = SourceType.manual
+    source_url: str | None = None
+    servings: int | None = Field(default=None, ge=1)
+    prep_minutes: int | None = Field(default=None, ge=0)
+    steps_md: str = ""
+    notes: str = ""
+    tags: list[str] = []
+    status: RecipeStatus = RecipeStatus.ready
+    ingredients: list[IngredientIn] = []
+    image_url: str | None = Field(
+        default=None, description="Remote image downloaded and stored by the server"
+    )
+
+
+class IngredientOut(BaseModel):
+    product_id: int
+    name: str
+    aisle: str | None
+    is_pantry_staple: bool
+    qty: float | None
+    unit: str | None
+    note: str | None
+    raw_text: str | None
+    display_qty: str
+
+
+class RecipeSummary(BaseModel):
+    id: int
+    title: str
+    source_type: SourceType
+    source_url: str | None
+    image_url: str | None
+    prep_minutes: int | None
+    servings: int | None
+    tags: list[str]
+    status: RecipeStatus
+    last_planned: date | None
+
+
+class RecipeOut(RecipeSummary):
+    steps_md: str
+    notes: str
+    ingredients: list[IngredientOut]
+    created_at: datetime
+    updated_at: datetime
+
+
+class PlanEntryIn(BaseModel):
+    recipe_id: int
+    servings: int | None = Field(default=None, ge=1)
+
+
+class PlanEntryPatch(BaseModel):
+    servings: int | None = Field(default=None, ge=1)
+    cooked: bool | None = None
+
+
+class PlanEntryOut(BaseModel):
+    recipe: RecipeSummary
+    servings: int
+    cooked: bool
+    added_by: str | None
+
+
+class WeekOut(BaseModel):
+    id: int
+    week_start: date
+    is_active: bool
+    entries: list[PlanEntryOut]
+    open_items: int
+
+
+class WeekBrief(BaseModel):
+    id: int
+    week_start: date
+    recipes: int
+
+
+class RecipeRef(BaseModel):
+    id: int
+    title: str
+
+
+class ShoppingItemOut(BaseModel):
+    id: int
+    product_id: int
+    label: str
+    aisle: str | None
+    qty: float | None
+    unit: str | None
+    display_qty: str
+    source: ItemSource
+    recipes: list[RecipeRef]
+    checked: bool
+    checked_by: str | None
+    updated_at: datetime
+
+
+class ShoppingSection(BaseModel):
+    aisle: str
+    items: list[ShoppingItemOut]
+
+
+class SuggestionOut(BaseModel):
+    recurring_id: int
+    product_id: int
+    label: str
+    display_qty: str
+
+
+class PantryCheckOut(BaseModel):
+    product_id: int
+    label: str
+    recipes: list[RecipeRef]
+
+
+class ShoppingOut(BaseModel):
+    week_id: int
+    week_start: date
+    sections: list[ShoppingSection]
+    suggestions: list[SuggestionOut]
+    pantry_check: list[PantryCheckOut]
+
+
+class ItemIn(BaseModel):
+    """Either free text ("2 latte", "500 g farina") or explicit fields."""
+
+    text: str | None = None
+    name: str | None = None
+    qty: float | None = Field(default=None, ge=0)
+    unit: str | None = None
+
+
+class ItemPatch(BaseModel):
+    checked: bool | None = None
+    # Client timestamp of the change, for last-write-wins replays from offline queues.
+    at: datetime | None = None
+    qty: float | None = Field(default=None, ge=0)
+    unit: str | None = None
+
+
+class RecurringIn(BaseModel):
+    name: str = Field(min_length=1)
+    qty: float | None = Field(default=None, ge=0)
+    unit: str | None = None
+    mode: RecurringMode = RecurringMode.auto
+    aisle: str | None = None
+
+
+class RecurringPatch(BaseModel):
+    qty: float | None = Field(default=None, ge=0)
+    unit: str | None = None
+    mode: RecurringMode | None = None
+
+
+class RecurringOut(BaseModel):
+    id: int
+    product_id: int
+    label: str
+    aisle: str | None
+    qty: float | None
+    unit: str | None
+    display_qty: str
+    mode: RecurringMode

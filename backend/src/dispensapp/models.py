@@ -1,0 +1,141 @@
+"""Database tables.
+
+Every shopping-list row points at a Product, so recipe ingredients, recurring
+items and manual additions share one vocabulary (name, aisle, pantry flag) and
+can be merged and grouped consistently.
+"""
+
+from datetime import UTC, date, datetime
+from enum import StrEnum
+
+from sqlalchemy import JSON, Column, UniqueConstraint
+from sqlmodel import Field, SQLModel
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class SourceType(StrEnum):
+    tiktok = "tiktok"
+    instagram = "instagram"
+    web = "web"
+    manual = "manual"
+
+
+class RecipeStatus(StrEnum):
+    # Imported by an agent, waiting for a human check before it shows in the catalog.
+    draft = "draft"
+    ready = "ready"
+
+
+class ItemSource(StrEnum):
+    recipe = "recipe"
+    recurring = "recurring"
+    manual = "manual"
+
+
+class RecurringMode(StrEnum):
+    # Added to every new week's list automatically.
+    auto = "auto"
+    # Offered as a one-tap suggestion on the list.
+    suggest = "suggest"
+
+
+class User(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    username: str = Field(unique=True, index=True)
+    display_name: str
+    password_hash: str
+    # sha256 of the personal API token (iOS Shortcut, import agents).
+    api_token_hash: str | None = Field(default=None, index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class AuthSession(SQLModel, table=True):
+    # sha256 of the cookie value; the raw token is never stored.
+    id: str = Field(primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    expires_at: datetime
+
+
+class Product(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    # Lowercased, whitespace-collapsed; the identity used for merging.
+    name: str = Field(unique=True, index=True)
+    label: str
+    aisle: str | None = None
+    # Always at home (salt, oil): left out of generated lists, shown as "check pantry".
+    is_pantry_staple: bool = False
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Recipe(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    title: str
+    source_type: SourceType = SourceType.manual
+    source_url: str | None = Field(default=None, unique=True)
+    image_path: str | None = None
+    servings: int | None = None
+    prep_minutes: int | None = None
+    steps_md: str = ""
+    notes: str = ""
+    tags: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    status: RecipeStatus = RecipeStatus.ready
+    created_by_id: int | None = Field(default=None, foreign_key="user.id")
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class RecipeIngredient(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    recipe_id: int = Field(foreign_key="recipe.id", index=True)
+    position: int = 0
+    product_id: int = Field(foreign_key="product.id", index=True)
+    qty: float | None = None
+    unit: str | None = None
+    note: str | None = None
+    # Original text as found in the source, kept for review and re-parsing.
+    raw_text: str | None = None
+
+
+class WeekPlan(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    # Always a Monday.
+    week_start: date = Field(unique=True, index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class WeekPlanRecipe(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("week_plan_id", "recipe_id"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    week_plan_id: int = Field(foreign_key="weekplan.id", index=True)
+    recipe_id: int = Field(foreign_key="recipe.id", index=True)
+    servings: int
+    cooked: bool = False
+    added_by_id: int | None = Field(default=None, foreign_key="user.id")
+    added_at: datetime = Field(default_factory=utcnow)
+
+
+class RecurringItem(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    product_id: int = Field(foreign_key="product.id", unique=True)
+    qty: float | None = None
+    unit: str | None = None
+    mode: RecurringMode = RecurringMode.auto
+
+
+class ShoppingItem(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    week_plan_id: int = Field(foreign_key="weekplan.id", index=True)
+    product_id: int = Field(foreign_key="product.id", index=True)
+    qty: float | None = None
+    unit: str | None = None
+    source: ItemSource
+    recipe_ids: list[int] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    checked: bool = False
+    checked_by_id: int | None = Field(default=None, foreign_key="user.id")
+    # Last-write-wins clock for offline check/uncheck replays.
+    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime = Field(default_factory=utcnow)

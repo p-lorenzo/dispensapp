@@ -1,0 +1,39 @@
+[project]
+name = "dispensapp"
+version = "0.1.0"
+description = "Shared recipe catalog, weekly plan and shopping list"
+authors = [
+    { name = "p-lorenzo", email = "lorenzo.pesce.1996@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "fastapi>=0.165.2",
+    "httpx>=0.29.0",
+    "python-multipart>=0.0.34",
+    "sqlmodel>=0.0.50",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[project.scripts]
+dispensapp = "dispensapp.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

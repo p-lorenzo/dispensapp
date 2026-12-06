@@ -1,0 +1,140 @@
+// Mirrors backend/src/dispensapp/api/schemas.py.
+
+export type SourceType = 'tiktok' | 'instagram' | 'web' | 'manual';
+export type RecipeStatus = 'draft' | 'ready';
+export type ItemSource = 'recipe' | 'recurring' | 'manual';
+export type RecurringMode = 'auto' | 'suggest';
+
+export interface User {
+	id: number;
+	username: string;
+	display_name: string;
+	has_api_token: boolean;
+}
+
+export interface Product {
+	id: number;
+	name: string;
+	label: string;
+	aisle: string | null;
+	is_pantry_staple: boolean;
+}
+
+export interface RecipeSummary {
+	id: number;
+	title: string;
+	source_type: SourceType;
+	source_url: string | null;
+	image_url: string | null;
+	prep_minutes: number | null;
+	servings: number | null;
+	tags: string[];
+	status: RecipeStatus;
+	last_planned: string | null;
+}
+
+export interface Ingredient {
+	product_id: number;
+	name: string;
+	aisle: string | null;
+	is_pantry_staple: boolean;
+	qty: number | null;
+	unit: string | null;
+	note: string | null;
+	raw_text: string | null;
+	display_qty: string;
+}
+
+export interface Recipe extends RecipeSummary {
+	steps_md: string;
+	notes: string;
+	ingredients: Ingredient[];
+	created_at: string;
+	updated_at: string;
+}
+
+export interface IngredientInput {
+	name: string;
+	qty: number | null;
+	unit: string | null;
+	note: string | null;
+}
+
+export interface RecipeInput {
+	title: string;
+	source_type: SourceType;
+	source_url: string | null;
+	servings: number | null;
+	prep_minutes: number | null;
+	steps_md: string;
+	notes: string;
+	tags: string[];
+	status: RecipeStatus;
+	ingredients: IngredientInput[];
+	image_url?: string | null;
+}
+
+export interface PlanEntry {
+	recipe: RecipeSummary;
+	servings: number;
+	cooked: boolean;
+	added_by: string | null;
+}
+
+export interface Week {
+	id: number;
+	week_start: string;
+	is_active: boolean;
+	entries: PlanEntry[];
+	open_items: number;
+}
+
+export interface WeekBrief {
+	id: number;
+	week_start: string;
+	recipes: number;
+}
+
+export interface RecipeRef {
+	id: number;
+	title: string;
+}
+
+export interface ShoppingItem {
+	id: number;
+	product_id: number;
+	label: string;
+	aisle: string | null;
+	qty: number | null;
+	unit: string | null;
+	display_qty: string;
+	source: ItemSource;
+	recipes: RecipeRef[];
+	checked: boolean;
+	checked_by: string | null;
+	updated_at: string;
+}
+
+export interface ShoppingSection {
+	aisle: string;
+	items: ShoppingItem[];
+}
+
+export interface Shopping {
+	week_id: number;
+	week_start: string;
+	sections: ShoppingSection[];
+	suggestions: { recurring_id: number; product_id: number; label: string; display_qty: string }[];
+	pantry_check: { product_id: number; label: string; recipes: RecipeRef[] }[];
+}
+
+export interface Recurring {
+	id: number;
+	product_id: number;
+	label: string;
+	aisle: string | null;
+	qty: number | null;
+	unit: string | null;
+	display_qty: string;
+	mode: RecurringMode;
+}

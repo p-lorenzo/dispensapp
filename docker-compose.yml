@@ -1,0 +1,16 @@
+# Standalone example. In fisholab, add the same service next to the others behind Caddy.
+services:
+  dispensapp:
+    build: .
+    image: dispensapp:latest
+    container_name: dispensapp
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Rome}
+      DISPENSAPP_HOUSEHOLD_SERVINGS: ${DISPENSAPP_HOUSEHOLD_SERVINGS:-2}
+      # Keep true behind HTTPS (Caddy / Cloudflare Tunnel); false only for plain-HTTP testing.
+      DISPENSAPP_COOKIE_SECURE: ${DISPENSAPP_COOKIE_SECURE:-true}
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:8000:8000"
