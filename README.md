@@ -74,6 +74,8 @@ Migrations run automatically at startup.
 ## Deployment
 
 ```bash
+# Create the data dir first: Docker would create it as root, and the app runs as uid 1000.
+mkdir -p data
 docker compose up -d --build
 echo 'a-long-password' | docker exec -i dispensapp /app/.venv/bin/dispensapp create-user lorenzo --display-name Lorenzo
 ```
@@ -84,6 +86,10 @@ echo 'a-long-password' | docker exec -i dispensapp /app/.venv/bin/dispensapp cre
 | `DISPENSAPP_HOUSEHOLD_SERVINGS` | `2` | Default servings when a recipe is added to the week. |
 | `DISPENSAPP_COOKIE_SECURE` | `true` | Must stay `true` behind HTTPS. |
 | `DISPENSAPP_SESSION_DAYS` | `180` | Login lifetime. |
+
+Behind Cloudflare Access the app works unchanged (the manifest is requested with credentials so
+the PWA stays installable). Bearer-token clients such as the iOS Shortcut also need an Access
+service token or a dedicated policy.
 
 Run a single uvicorn worker: change notifications (SSE) are broadcast in-process. The PWA needs
 HTTPS to install and to register the service worker. When proxying, disable response buffering
