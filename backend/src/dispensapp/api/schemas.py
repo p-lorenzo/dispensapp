@@ -56,6 +56,7 @@ class RecipeIn(BaseModel):
     notes: str = ""
     tags: list[str] = []
     status: RecipeStatus = RecipeStatus.ready
+    is_side: bool = Field(default=False, description="Side dish: planned apart, not counted as a meal")
     ingredients: list[IngredientIn] = []
     image_url: str | None = Field(
         default=None, description="Remote image downloaded and stored by the server"
@@ -84,6 +85,7 @@ class RecipeSummary(BaseModel):
     servings: int | None
     tags: list[str]
     status: RecipeStatus
+    is_side: bool
     last_planned: date | None
 
 

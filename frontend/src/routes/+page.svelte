@@ -4,7 +4,7 @@
 	import { live } from '#lib/live.svelte.ts';
 	import { activeWeek } from '#lib/week.svelte.ts';
 	import Thumb from '#lib/components/Thumb.svelte';
-	import type { RecipeSummary, Week } from '#lib/types.ts';
+	import type { PlanEntry, RecipeSummary, Week } from '#lib/types.ts';
 
 	// null = the active week; otherwise the Monday of a week being browsed.
 	let viewing = $state<string | null>(null);
@@ -13,11 +13,14 @@
 	let error = $state('');
 
 	const week = $derived(viewing ? other : activeWeek.week);
+	// Side dishes (contorni) are listed apart and never count as meals.
+	const mains = $derived(week?.entries.filter((e) => !e.recipe.is_side) ?? []);
+	const sides = $derived(week?.entries.filter((e) => e.recipe.is_side) ?? []);
 	const planned = $derived(week?.entries.length ?? 0);
-	const cooked = $derived(week?.entries.filter((e) => e.cooked).length ?? 0);
+	const cooked = $derived(mains.filter((e) => e.cooked).length);
 	// Servings move in whole household meals (2 people -> 2, 4, 6...).
 	const step = $derived(week?.household_servings ?? 2);
-	const meals = $derived(Math.round((week?.entries.reduce((n, e) => n + e.servings, 0) ?? 0) / step));
+	const meals = $derived(Math.round(mains.reduce((n, e) => n + e.servings, 0) / step));
 
 	async function load() {
 		try {
@@ -68,6 +71,33 @@
 	const addIdea = (recipeId: number) => activeWeek.toggle(recipeId);
 </script>
 
+{#snippet entryRow(entry: PlanEntry)}
+	<li class="card" class:done={entry.cooked}>
+		<a href="/ricette/{entry.recipe.id}"><Thumb src={entry.recipe.image_url} size={60} /></a>
+		<div class="info">
+			<a href="/ricette/{entry.recipe.id}" class="name">{entry.recipe.title}</a>
+			<div class="row controls">
+				<div class="stepper" aria-label="Porzioni">
+					<button
+						onclick={() => setServings(entry.recipe.id, entry.servings - step)}
+						disabled={entry.servings <= step}
+						aria-label="Meno porzioni">−</button
+					>
+					<span>{entry.servings} pers.</span>
+					<button onclick={() => setServings(entry.recipe.id, entry.servings + step)} aria-label="Più porzioni"
+						>+</button
+					>
+				</div>
+				<label class="row small cooked">
+					<input type="checkbox" checked={entry.cooked} onchange={(e) => setCooked(entry.recipe.id, e.currentTarget.checked)} />
+					fatta
+				</label>
+			</div>
+		</div>
+		<button class="icon-btn" onclick={() => remove(entry.recipe.id)} aria-label="Togli {entry.recipe.title}">✕</button>
+	</li>
+{/snippet}
+
 <main class="page">
 	<header class="spread">
 		<button class="icon-btn" onclick={() => shift(-7)} aria-label="Settimana precedente">‹</button>
@@ -84,8 +114,11 @@
 		<section class="summary card">
 			<div>
 				<strong>{meals}</strong> {meals === 1 ? 'pasto' : 'pasti'}
-				{#if planned}
-					<span class="muted"> · {planned} {planned === 1 ? 'ricetta' : 'ricette'} · {cooked} fatte</span>
+				{#if mains.length}
+					<span class="muted"> · {mains.length} {mains.length === 1 ? 'ricetta' : 'ricette'} · {cooked} fatte</span>
+				{/if}
+				{#if sides.length}
+					<span class="muted"> · {sides.length} {sides.length === 1 ? 'contorno' : 'contorni'}</span>
 				{/if}
 			</div>
 			<a class="btn primary small" href="/spesa">🛒 {week.open_items} da comprare</a>
@@ -97,34 +130,17 @@
 				<a class="btn primary" href="/ricette">Scegli dal catalogo</a>
 			</div>
 		{:else}
-			<ul class="entries">
-				{#each week.entries as entry (entry.recipe.id)}
-					<li class="card" class:done={entry.cooked}>
-						<a href="/ricette/{entry.recipe.id}"><Thumb src={entry.recipe.image_url} size={60} /></a>
-						<div class="info">
-							<a href="/ricette/{entry.recipe.id}" class="name">{entry.recipe.title}</a>
-							<div class="row controls">
-								<div class="stepper" aria-label="Porzioni">
-									<button
-										onclick={() => setServings(entry.recipe.id, entry.servings - step)}
-										disabled={entry.servings <= step}
-										aria-label="Meno porzioni">−</button
-									>
-									<span>{entry.servings} pers.</span>
-									<button onclick={() => setServings(entry.recipe.id, entry.servings + step)} aria-label="Più porzioni"
-										>+</button
-									>
-								</div>
-								<label class="row small cooked">
-									<input type="checkbox" checked={entry.cooked} onchange={(e) => setCooked(entry.recipe.id, e.currentTarget.checked)} />
-									fatta
-								</label>
-							</div>
-						</div>
-						<button class="icon-btn" onclick={() => remove(entry.recipe.id)} aria-label="Togli {entry.recipe.title}">✕</button>
-					</li>
-				{/each}
-			</ul>
+			{#if mains.length}
+				<ul class="entries">
+					{#each mains as entry (entry.recipe.id)}{@render entryRow(entry)}{/each}
+				</ul>
+			{/if}
+			{#if sides.length}
+				<h2>Contorni</h2>
+				<ul class="entries">
+					{#each sides as entry (entry.recipe.id)}{@render entryRow(entry)}{/each}
+				</ul>
+			{/if}
 			<a class="btn" style="width:100%; margin-top:0.75rem" href="/ricette">＋ Aggiungi ricette</a>
 		{/if}
 

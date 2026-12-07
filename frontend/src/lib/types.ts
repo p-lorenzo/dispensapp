@@ -30,6 +30,8 @@ export interface RecipeSummary {
 	servings: number | null;
 	tags: string[];
 	status: RecipeStatus;
+	/** Side dish (contorno): planned in its own section, not counted as a meal. */
+	is_side: boolean;
 	last_planned: string | null;
 }
 
@@ -70,6 +72,7 @@ export interface RecipeInput {
 	notes: string;
 	tags: string[];
 	status: RecipeStatus;
+	is_side: boolean;
 	ingredients: IngredientInput[];
 	image_url?: string | null;
 }

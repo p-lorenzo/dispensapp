@@ -31,6 +31,7 @@ def summary(recipe: Recipe, last_planned: date | None) -> RecipeSummary:
         servings=recipe.servings,
         tags=recipe.tags,
         status=recipe.status,
+        is_side=recipe.is_side,
         last_planned=last_planned,
     )
 
@@ -76,6 +77,7 @@ def _data(body: RecipeIn) -> catalog.RecipeData:
         notes=body.notes,
         tags=body.tags,
         status=body.status,
+        is_side=body.is_side,
         ingredients=[catalog.IngredientData(**i.model_dump()) for i in body.ingredients],
     )
 

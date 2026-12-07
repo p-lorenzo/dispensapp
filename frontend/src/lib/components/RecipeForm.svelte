@@ -32,6 +32,7 @@
 	let tags = $state(start?.tags.join(', ') ?? '');
 	let steps = $state(start?.steps_md ?? '');
 	let notes = $state(start?.notes ?? '');
+	let isSide = $state(start?.is_side ?? false);
 	let rows = $state<Row[]>(
 		start?.ingredients.length
 			? start.ingredients.map((i) => row({ name: i.name, qty: i.qty, unit: i.unit, note: i.note }))
@@ -67,6 +68,7 @@
 				.filter(Boolean),
 			// Saving from the form is the human review: drafts become catalog recipes.
 			status: 'ready',
+			is_side: isSide,
 			ingredients: rows
 				.filter((r) => r.name.trim())
 				.map(({ name, qty, unit, note }) => ({
@@ -111,6 +113,11 @@
 		<input bind:value={tags} placeholder="veloce, legumi, forno" />
 	</label>
 
+	<label class="row side">
+		<input type="checkbox" bind:checked={isSide} />
+		<span>Contorno <span class="muted small">(in settimana va tra i contorni e non conta come pasto)</span></span>
+	</label>
+
 	<fieldset>
 		<legend>Ingredienti</legend>
 		<datalist id="products">
@@ -142,6 +149,9 @@
 </form>
 
 <style>
+	.side input {
+		width: auto;
+	}
 	.grid3 {
 		display: grid;
 		grid-template-columns: 1fr 1fr 2fr;

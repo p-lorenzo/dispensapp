@@ -91,6 +91,7 @@ class RecipeData:
     notes: str = ""
     tags: list[str] | None = None
     status: RecipeStatus = RecipeStatus.ready
+    is_side: bool = False
     ingredients: list[IngredientData] | None = None
 
 
@@ -109,6 +110,7 @@ def apply_recipe(session: Session, recipe: Recipe, data: RecipeData) -> Recipe:
     recipe.notes = data.notes
     recipe.tags = sorted({t.strip().lower() for t in (data.tags or []) if t.strip()})
     recipe.status = data.status
+    recipe.is_side = data.is_side
     recipe.updated_at = utcnow()
     session.add(recipe)
     session.flush()

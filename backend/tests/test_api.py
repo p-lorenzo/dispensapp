@@ -217,3 +217,17 @@ def test_weights_are_not_rounded(client, week):
     got = items(client, week["id"])
     assert got[("riso", "g")]["qty"] == 100
     assert got[("curry", "cucchiaio")]["display_qty"] == "0,67 cucchiaio"
+
+
+def test_side_dish_flag_round_trips_and_shows_in_week(client, week):
+    side = make_recipe(client, "Patate al forno", [("patate", 500, "g")], is_side=True)
+    main = make_recipe(client, "Hummus", [("ceci", 200, "g")])
+    assert side["is_side"] is True and main["is_side"] is False
+    client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": side["id"]})
+    out = client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": main["id"]}).json()
+    assert {e["recipe"]["title"]: e["recipe"]["is_side"] for e in out["entries"]} == {
+        "Patate al forno": True,
+        "Hummus": False,
+    }
+    # Side dishes still feed the shopping list.
+    assert ("patate", "g") in items(client, week["id"])

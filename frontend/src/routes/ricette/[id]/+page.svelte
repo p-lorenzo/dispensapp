@@ -25,16 +25,19 @@
 
 	const inWeek = $derived(activeWeek.ids.has(id));
 
-	async function approve() {
+	// PUT replaces the whole recipe: resend it as is, with only `changes` applied.
+	async function update(changes: Partial<Recipe>) {
 		if (!recipe) return;
 		const { ingredients, ...rest } = recipe;
 		recipe = await api.put<Recipe>(`/api/recipes/${id}`, {
 			...rest,
+			...changes,
 			image_url: null,
-			status: 'ready',
 			ingredients: ingredients.map((i) => ({ name: i.name, qty: i.qty, unit: i.unit, note: i.note, raw_text: i.raw_text }))
 		});
 	}
+	const approve = () => update({ status: 'ready' });
+	const toggleSide = () => update({ is_side: !recipe?.is_side });
 
 	async function remove() {
 		if (!confirm('Eliminare questa ricetta? Verrà tolta anche dalle settimane in cui è pianificata.')) return;
@@ -67,9 +70,12 @@
 				· <a href={recipe.source_url} target="_blank" rel="noopener noreferrer">{SOURCE_LABEL[recipe.source_type]} ↗</a>
 			{/if}
 		</p>
-		{#if recipe.tags.length}
-			<p class="row" style="flex-wrap:wrap">{#each recipe.tags as t (t)}<span class="chip">#{t}</span>{/each}</p>
-		{/if}
+		<p class="row" style="flex-wrap:wrap">
+			<button class="chip" class:on={recipe.is_side} onclick={toggleSide} aria-pressed={recipe.is_side}>
+				{recipe.is_side ? '✓ ' : ''}Contorno
+			</button>
+			{#each recipe.tags as t (t)}<span class="chip">#{t}</span>{/each}
+		</p>
 
 		{#if recipe.status === 'draft'}
 			<div class="banner stack">

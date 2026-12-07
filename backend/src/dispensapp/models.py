@@ -82,6 +82,8 @@ class Recipe(SQLModel, table=True):
     notes: str = ""
     tags: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     status: RecipeStatus = RecipeStatus.ready
+    # Side dish (contorno): planned in its own section, not counted as a meal.
+    is_side: bool = False
     created_by_id: int | None = Field(default=None, foreign_key="user.id")
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
