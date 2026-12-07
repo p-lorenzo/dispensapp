@@ -87,6 +87,8 @@ export interface Week {
 	is_active: boolean;
 	entries: PlanEntry[];
 	open_items: number;
+	/** Plan servings step: every entry is a multiple of this. */
+	household_servings: number;
 }
 
 export interface WeekBrief {

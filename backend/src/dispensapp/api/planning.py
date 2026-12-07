@@ -87,6 +87,7 @@ def week_out(session: DbSession, week: WeekPlan) -> WeekOut:
             for entry, recipe, last in rows
         ],
         open_items=open_items,
+        household_servings=get_settings().household_servings,
     )
 
 
@@ -155,8 +156,13 @@ def update_week_entry(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "recipe not in this week")
     if body.cooked is not None:
         entry.cooked = body.cooked
-    if body.servings is not None and body.servings != entry.servings:
-        entry.servings = body.servings
+    servings = (
+        planning.household_servings(body.servings, get_settings().household_servings)
+        if body.servings is not None
+        else None
+    )
+    if servings is not None and servings != entry.servings:
+        entry.servings = servings
         session.flush()
         planning.sync_recipe_items(session, week_id)
     session.add(entry)

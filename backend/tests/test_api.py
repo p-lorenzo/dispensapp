@@ -176,14 +176,26 @@ def test_recurring_items_and_new_week_seeding(client, week, session):
 
 def test_week_view_lists_entries(client, week):
     r = make_recipe(client, "Hummus", [("ceci", 200, "g")])
-    out = client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r["id"], "servings": 3}).json()
-    assert out["entries"][0]["servings"] == 3
+    out = client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r["id"], "servings": 4}).json()
+    assert out["entries"][0]["servings"] == 4
+    assert out["household_servings"] == 2
     assert out["entries"][0]["added_by"] == "Lorenzo"
     assert out["open_items"] == 1
     cooked = client.patch(f"/api/weeks/{week['id']}/recipes/{r['id']}", json={"cooked": True}).json()
     assert cooked["entries"][0]["cooked"] is True
     planned = client.get("/api/recipes").json()[0]["last_planned"]
     assert planned == week["week_start"]
+
+
+def test_plan_servings_are_whole_household_meals(client, week):
+    # DISPENSAPP_HOUSEHOLD_SERVINGS=2: any client value is rounded up to a multiple of 2.
+    r = make_recipe(client, "Hummus", [("ceci", 200, "g")])
+    url = f"/api/weeks/{week['id']}/recipes"
+    assert client.post(url, json={"recipe_id": r["id"], "servings": 3}).json()["entries"][0]["servings"] == 4
+    assert client.patch(f"{url}/{r['id']}", json={"servings": 1}).json()["entries"][0]["servings"] == 2
+    assert client.patch(f"{url}/{r['id']}", json={"servings": 5}).json()["entries"][0]["servings"] == 6
+    # Recipe is for 2: 6 planned servings triple the ingredients.
+    assert items(client, week["id"])[("ceci", "g")]["qty"] == 600
 
 
 def test_common_pantry_products_skip_the_list(client, week):

@@ -118,6 +118,8 @@ class WeekOut(BaseModel):
     is_active: bool
     entries: list[PlanEntryOut]
     open_items: int
+    # Plan servings are always a multiple of this (everyone at home eats every meal).
+    household_servings: int
 
 
 class WeekBrief(BaseModel):

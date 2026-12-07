@@ -1,5 +1,6 @@
 """Weekly plans and the shopping lists derived from them."""
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -184,13 +185,19 @@ def pantry_check(session: Session, week_id: int) -> list[tuple[Product, list[int
 # --- plan mutations -------------------------------------------------------------
 
 
+def household_servings(servings: int, household: int) -> int:
+    """Round up to whole household meals: planning is always for everyone at home."""
+    household = max(household, 1)
+    return max(1, math.ceil(servings / household)) * household
+
+
 def add_recipe_to_week(
     session: Session,
     week: WeekPlan,
     recipe: Recipe,
     servings: int | None,
     user_id: int | None,
-    default_servings: int,
+    household: int,
 ) -> WeekPlanRecipe:
     entry = session.exec(
         select(WeekPlanRecipe).where(
@@ -201,12 +208,12 @@ def add_recipe_to_week(
         entry = WeekPlanRecipe(
             week_plan_id=week.id,
             recipe_id=recipe.id,
-            servings=servings or default_servings,
+            servings=household_servings(servings or household, household),
             added_by_id=user_id,
         )
         session.add(entry)
     elif servings:
-        entry.servings = servings
+        entry.servings = household_servings(servings, household)
     session.flush()
     sync_recipe_items(session, week.id)
     return entry

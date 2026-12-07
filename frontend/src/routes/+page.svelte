@@ -15,6 +15,9 @@
 	const week = $derived(viewing ? other : activeWeek.week);
 	const planned = $derived(week?.entries.length ?? 0);
 	const cooked = $derived(week?.entries.filter((e) => e.cooked).length ?? 0);
+	// Servings move in whole household meals (2 people -> 2, 4, 6...).
+	const step = $derived(week?.household_servings ?? 2);
+	const meals = $derived(Math.round((week?.entries.reduce((n, e) => n + e.servings, 0) ?? 0) / step));
 
 	async function load() {
 		try {
@@ -56,7 +59,7 @@
 	}
 
 	const setServings = (recipeId: number, servings: number) =>
-		servings >= 1 &&
+		servings >= step &&
 		mutate(() => api.patch<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`, { servings }));
 	const setCooked = (recipeId: number, value: boolean) =>
 		mutate(() => api.patch<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`, { cooked: value }));
@@ -80,8 +83,10 @@
 	{#if week}
 		<section class="summary card">
 			<div>
-				<strong>{planned}</strong> ricette
-				{#if planned}<span class="muted"> · {cooked} fatte</span>{/if}
+				<strong>{meals}</strong> {meals === 1 ? 'pasto' : 'pasti'}
+				{#if planned}
+					<span class="muted"> · {planned} {planned === 1 ? 'ricetta' : 'ricette'} · {cooked} fatte</span>
+				{/if}
 			</div>
 			<a class="btn primary small" href="/spesa">🛒 {week.open_items} da comprare</a>
 		</section>
@@ -100,9 +105,15 @@
 							<a href="/ricette/{entry.recipe.id}" class="name">{entry.recipe.title}</a>
 							<div class="row controls">
 								<div class="stepper" aria-label="Porzioni">
-									<button onclick={() => setServings(entry.recipe.id, entry.servings - 1)} aria-label="Meno porzioni">−</button>
+									<button
+										onclick={() => setServings(entry.recipe.id, entry.servings - step)}
+										disabled={entry.servings <= step}
+										aria-label="Meno porzioni">−</button
+									>
 									<span>{entry.servings} pers.</span>
-									<button onclick={() => setServings(entry.recipe.id, entry.servings + 1)} aria-label="Più porzioni">+</button>
+									<button onclick={() => setServings(entry.recipe.id, entry.servings + step)} aria-label="Più porzioni"
+										>+</button
+									>
 								</div>
 								<label class="row small cooked">
 									<input type="checkbox" checked={entry.cooked} onchange={(e) => setCooked(entry.recipe.id, e.currentTarget.checked)} />
@@ -192,6 +203,10 @@
 		height: 30px;
 		cursor: pointer;
 		font-size: 1rem;
+	}
+	.stepper button:disabled {
+		opacity: 0.3;
+		cursor: default;
 	}
 	.stepper span {
 		font-size: 0.85rem;
