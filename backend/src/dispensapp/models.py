@@ -121,6 +121,9 @@ class WeekPlanRecipe(SQLModel, table=True):
     week_plan_id: int = Field(foreign_key="weekplan.id", index=True)
     recipe_id: int = Field(foreign_key="recipe.id", index=True)
     servings: int
+    # Plan units already prepared: days for pet recipes, household meals for human ones.
+    cooked_units: int = 0
+    # True once every planned unit is prepared (kept in sync with cooked_units).
     cooked: bool = False
     added_by_id: int | None = Field(default=None, foreign_key="user.id")
     added_at: datetime = Field(default_factory=utcnow)

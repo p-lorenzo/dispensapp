@@ -17,6 +17,7 @@ API (see [Importing recipes](#importing-recipes-agents)).
 | Pantry staple | Always at home (salt, oil). Excluded from generated lists, shown under "Controlla in dispensa". Common ones are flagged automatically on creation. |
 | Week | Monday-based. The *active* week is the current one, except on Sunday when it is the next one (planning happens Sunday/Monday). |
 | Shopping item | One row of a week's list. `source` is `recipe` (derived from the plan), `recurring` or `manual`. |
+| Plan unit | What a week entry is planned and cooked in: a **day** for pet recipes, a **household meal** (`DISPENSAPP_HOUSEHOLD_SERVINGS` servings) for human ones. `cooked_units` counts the units prepared so far; `cooked` is true once all are. Cooking never changes the shopping list, which always covers the whole plan. |
 | Recurring item | `auto`: added to every new week. `suggest`: offered as a one-tap chip. |
 
 ### Shopping list rules

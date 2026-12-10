@@ -106,12 +106,19 @@ class PlanEntryIn(BaseModel):
 
 class PlanEntryPatch(BaseModel):
     servings: int | None = Field(default=None, ge=1)
+    cooked_units: int | None = Field(
+        default=None, ge=0, description="Plan units prepared so far (days for pets, meals for humans)"
+    )
+    # Shortcut for all units prepared (true) or none (false).
     cooked: bool | None = None
 
 
 class PlanEntryOut(BaseModel):
     recipe: RecipeSummary
     servings: int
+    # Plan units: days for pet recipes, household meals for human ones.
+    units: int
+    cooked_units: int
     cooked: bool
     added_by: str | None
 

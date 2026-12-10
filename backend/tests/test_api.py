@@ -352,3 +352,42 @@ def test_migration_0003_backfills_existing_rows(tmp_path, monkeypatch):
         db.get_engine().dispose()
         config.get_settings.cache_clear()
         db.get_engine.cache_clear()
+
+
+def _entry(week_out, recipe_id):
+    return next(e for e in week_out["entries"] if e["recipe"]["id"] == recipe_id)
+
+
+def test_pet_days_are_cooked_a_few_at_a_time(client, week):
+    pet = make_recipe(client, "Pollo cani", [("pollo", 300, "g")], servings=1, kind="pet")
+    url = f"/api/weeks/{week['id']}/recipes"
+    e = _entry(client.post(url, json={"recipe_id": pet["id"], "servings": 5}).json(), pet["id"])
+    assert (e["units"], e["cooked_units"], e["cooked"]) == (5, 0, False)
+
+    e = _entry(client.patch(f"{url}/{pet['id']}", json={"cooked_units": 3}).json(), pet["id"])
+    assert (e["units"], e["cooked_units"], e["cooked"]) == (5, 3, False)
+    # The shopping list still covers the whole plan: what was bought is not undone.
+    assert items(client, week["id"])[("pollo", "g")]["qty"] == 1500
+
+    e = _entry(client.patch(f"{url}/{pet['id']}", json={"cooked_units": 9}).json(), pet["id"])
+    assert (e["cooked_units"], e["cooked"]) == (5, True)
+
+    # Planning fewer days than already cooked keeps the count consistent.
+    e = _entry(client.patch(f"{url}/{pet['id']}", json={"servings": 2}).json(), pet["id"])
+    assert (e["units"], e["cooked_units"], e["cooked"]) == (2, 2, True)
+
+
+def test_human_meals_are_cooked_in_household_units(client, week):
+    r = make_recipe(client, "Hummus", [("ceci", 200, "g")])
+    url = f"/api/weeks/{week['id']}/recipes"
+    e = _entry(client.post(url, json={"recipe_id": r["id"], "servings": 6}).json(), r["id"])
+    assert (e["units"], e["cooked_units"]) == (3, 0)
+
+    e = _entry(client.patch(f"{url}/{r['id']}", json={"cooked_units": 1}).json(), r["id"])
+    assert (e["units"], e["cooked_units"], e["cooked"]) == (3, 1, False)
+
+    # The legacy boolean still works: all meals done, or none.
+    e = _entry(client.patch(f"{url}/{r['id']}", json={"cooked": True}).json(), r["id"])
+    assert (e["cooked_units"], e["cooked"]) == (3, True)
+    e = _entry(client.patch(f"{url}/{r['id']}", json={"cooked": False}).json(), r["id"])
+    assert (e["cooked_units"], e["cooked"]) == (0, False)

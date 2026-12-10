@@ -11,6 +11,8 @@
 	let other = $state<Week | null>(null);
 	let ideas = $state<RecipeSummary[]>([]);
 	let error = $state('');
+	// Open "how many did you prepare?" picker: one entry at a time.
+	let cooking = $state<{ recipeId: number; n: number } | null>(null);
 
 	const week = $derived(viewing ? other : activeWeek.week);
 	// Side dishes (contorni) and pet recipes are listed apart and never count as human meals.
@@ -19,11 +21,18 @@
 	const sides = $derived(humanEntries.filter((e) => e.recipe.is_side));
 	const petEntries = $derived(week?.entries.filter((e) => e.recipe.kind === 'pet') ?? []);
 	const planned = $derived(humanEntries.length);
-	const cooked = $derived(mains.filter((e) => e.cooked).length);
-	// Human servings move in whole household meals (2 people -> 2, 4, 6...).
+	// A plan unit is a household meal for human recipes (2 servings) and a day for pet ones.
 	const step = $derived(week?.household_servings ?? 2);
-	const meals = $derived(Math.round(mains.reduce((n, e) => n + e.servings, 0) / step));
-	const petDays = $derived(petEntries.reduce((sum, e) => sum + e.servings, 0));
+	const left = (entries: PlanEntry[]) => entries.reduce((n, e) => n + e.units - e.cooked_units, 0);
+	const total = (entries: PlanEntry[]) => entries.reduce((n, e) => n + e.units, 0);
+	const meals = $derived(total(mains));
+	const mealsLeft = $derived(left(mains));
+	const petDays = $derived(total(petEntries));
+	const petDaysLeft = $derived(left(petEntries));
+
+	const isPet = (e: PlanEntry) => e.recipe.kind === 'pet';
+	const unitLabel = (e: PlanEntry, n: number) =>
+		isPet(e) ? (n === 1 ? 'giorno' : 'giorni') : n === 1 ? 'pasto' : 'pasti';
 
 	async function load() {
 		try {
@@ -64,41 +73,72 @@
 		else activeWeek.week = updated;
 	}
 
-	const setServings = (recipeId: number, servings: number) =>
-		servings >= step &&
-		mutate(() => api.patch<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`, { servings }));
-	const setPetDays = (recipeId: number, days: number) =>
-		days >= 1 &&
-		mutate(() => api.patch<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`, { servings: days }));
-	const setCooked = (recipeId: number, value: boolean) =>
-		mutate(() => api.patch<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`, { cooked: value }));
+	const patch = (recipeId: number, body: { servings?: number; cooked_units?: number }) =>
+		mutate(() => api.patch<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`, body));
+	// Planned units can't drop below what is already prepared.
+	function setUnits(e: PlanEntry, units: number) {
+		if (units < Math.max(1, e.cooked_units)) return;
+		patch(e.recipe.id, { servings: isPet(e) ? units : units * step });
+	}
+	function openCooking(e: PlanEntry) {
+		cooking = { recipeId: e.recipe.id, n: 1 };
+	}
+	async function confirmCooking(e: PlanEntry) {
+		if (!cooking) return;
+		const n = cooking.n;
+		cooking = null;
+		await patch(e.recipe.id, { cooked_units: e.cooked_units + n });
+	}
+	const undoOne = (e: PlanEntry) => patch(e.recipe.id, { cooked_units: e.cooked_units - 1 });
 	const remove = (recipeId: number) =>
 		mutate(() => api.del<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`));
 	const addIdea = (recipeId: number) => activeWeek.toggle(recipeId);
 </script>
 
 {#snippet entryRow(entry: PlanEntry)}
+	{@const href = isPet(entry) ? `/pets/${entry.recipe.id}` : `/ricette/${entry.recipe.id}`}
+	{@const remaining = entry.units - entry.cooked_units}
 	<li class="card" class:done={entry.cooked}>
-		<a href="/ricette/{entry.recipe.id}"><Thumb src={entry.recipe.image_url} size={60} /></a>
+		<a {href}><Thumb src={entry.recipe.image_url} size={60} icon={isPet(entry) ? '🐾' : undefined} /></a>
 		<div class="info">
-			<a href="/ricette/{entry.recipe.id}" class="name">{entry.recipe.title}</a>
+			<a {href} class="name">{entry.recipe.title}</a>
 			<div class="row controls">
-				<div class="stepper" aria-label="Porzioni">
+				<div class="stepper" aria-label={isPet(entry) ? 'Giorni' : 'Pasti'}>
 					<button
-						onclick={() => setServings(entry.recipe.id, entry.servings - step)}
-						disabled={entry.servings <= step}
-						aria-label="Meno porzioni">−</button
+						onclick={() => setUnits(entry, entry.units - 1)}
+						disabled={entry.units <= Math.max(1, entry.cooked_units)}
+						aria-label="Meno {unitLabel(entry, 2)}">−</button
 					>
-					<span>{entry.servings} pers.</span>
-					<button onclick={() => setServings(entry.recipe.id, entry.servings + step)} aria-label="Più porzioni"
-						>+</button
-					>
+					<span>{entry.units} {unitLabel(entry, entry.units)}</span>
+					<button onclick={() => setUnits(entry, entry.units + 1)} aria-label="Più {unitLabel(entry, 2)}">+</button>
 				</div>
-				<label class="row small cooked">
-					<input type="checkbox" checked={entry.cooked} onchange={(e) => setCooked(entry.recipe.id, e.currentTarget.checked)} />
-					fatta
-				</label>
+				{#if remaining > 0}
+					<button class="btn small" onclick={() => openCooking(entry)}>✓ Fatto</button>
+				{/if}
 			</div>
+			{#if entry.cooked_units > 0}
+				<p class="muted small progress">
+					{#if entry.cooked}✓ tutto fatto{:else}{entry.cooked_units} {entry.cooked_units === 1 ? 'fatto' : 'fatti'} ·
+						{remaining} da fare{/if}
+					<button class="link" onclick={() => undoOne(entry)} aria-label="Annulla un {unitLabel(entry, 1)} fatto">↺ annulla 1</button>
+				</p>
+			{/if}
+			{#if cooking?.recipeId === entry.recipe.id}
+				<div class="cook-picker">
+					<span class="small">Quanti {unitLabel(entry, 2)} hai preparato?</span>
+					<div class="row">
+						<div class="stepper">
+							<button onclick={() => cooking && (cooking.n = Math.max(1, cooking.n - 1))} disabled={cooking.n <= 1}>−</button>
+							<span>{cooking.n}</span>
+							<button onclick={() => cooking && (cooking.n = Math.min(remaining, cooking.n + 1))} disabled={cooking.n >= remaining}
+								>+</button
+							>
+						</div>
+						<button class="btn primary small" onclick={() => confirmCooking(entry)}>Conferma</button>
+						<button class="btn small" onclick={() => (cooking = null)}>Annulla</button>
+					</div>
+				</div>
+			{/if}
 		</div>
 		<button class="icon-btn" onclick={() => remove(entry.recipe.id)} aria-label="Togli {entry.recipe.title}">✕</button>
 	</li>
@@ -121,13 +161,15 @@
 			<div>
 				<strong>{meals}</strong> {meals === 1 ? 'pasto' : 'pasti'}
 				{#if mains.length}
-					<span class="muted"> · {mains.length} {mains.length === 1 ? 'ricetta' : 'ricette'} · {cooked} fatte</span>
+					<span class="muted">
+						· {mealsLeft} da fare · {mains.length} {mains.length === 1 ? 'ricetta' : 'ricette'}</span
+					>
 				{/if}
 				{#if sides.length}
 					<span class="muted"> · {sides.length} {sides.length === 1 ? 'contorno' : 'contorni'}</span>
 				{/if}
 				{#if petEntries.length}
-					<span class="muted"> · 🐾 {petDays} gg</span>
+					<span class="muted"> · 🐾 {petDaysLeft}/{petDays} gg da fare</span>
 				{/if}
 			</div>
 			<a class="btn primary small" href="/spesa">🛒 {week.open_items} da comprare</a>
@@ -154,32 +196,11 @@
 		{/if}
 
 		{#if petEntries.length}
-			<h2>🐾 Pets <span class="muted small">({petDays} {petDays === 1 ? 'giorno' : 'giorni'})</span></h2>
+			<h2>
+				🐾 Pets <span class="muted small">({petDaysLeft} {petDaysLeft === 1 ? 'giorno' : 'giorni'} da fare su {petDays})</span>
+			</h2>
 			<ul class="entries">
-				{#each petEntries as entry (entry.recipe.id)}
-					<li class="card" class:done={entry.cooked}>
-						<a href="/pets/{entry.recipe.id}"><Thumb src={entry.recipe.image_url} size={60} icon="🐾" /></a>
-						<div class="info">
-							<a href="/pets/{entry.recipe.id}" class="name">{entry.recipe.title}</a>
-							<div class="row controls">
-								<div class="stepper pet-stepper" aria-label="Giorni">
-									<button
-										onclick={() => setPetDays(entry.recipe.id, entry.servings - 1)}
-										disabled={entry.servings <= 1}
-										aria-label="Meno giorni">−</button
-									>
-									<span>{entry.servings} {entry.servings === 1 ? 'giorno' : 'giorni'}</span>
-									<button onclick={() => setPetDays(entry.recipe.id, entry.servings + 1)} aria-label="Più giorni">+</button>
-								</div>
-								<label class="row small cooked">
-									<input type="checkbox" checked={entry.cooked} onchange={(e) => setCooked(entry.recipe.id, e.currentTarget.checked)} />
-									fatta
-								</label>
-							</div>
-						</div>
-						<button class="icon-btn" onclick={() => remove(entry.recipe.id)} aria-label="Togli {entry.recipe.title}">✕</button>
-					</li>
-				{/each}
+				{#each petEntries as entry (entry.recipe.id)}{@render entryRow(entry)}{/each}
 			</ul>
 			<a class="btn" style="width:100%; margin-top:0.5rem" href="/pets">＋ Gestisci ricette Pets</a>
 		{/if}
@@ -201,6 +222,26 @@
 </main>
 
 <style>
+	.progress {
+		margin: 0.3rem 0 0;
+	}
+	.link {
+		border: none;
+		background: none;
+		padding: 0 0 0 0.4rem;
+		color: var(--primary);
+		cursor: pointer;
+		font: inherit;
+	}
+	.cook-picker {
+		margin-top: 0.5rem;
+		padding: 0.5rem;
+		border: 1px solid var(--line);
+		border-radius: 0.6rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
 	header .title {
 		text-align: center;
 	}
@@ -266,14 +307,8 @@
 	}
 	.stepper span {
 		font-size: 0.85rem;
-		min-width: 3.2rem;
-		text-align: center;
-	}
-	.pet-stepper span {
 		min-width: 4.5rem;
-	}
-	.cooked input {
-		width: auto;
+		text-align: center;
 	}
 	.ideas {
 		display: flex;

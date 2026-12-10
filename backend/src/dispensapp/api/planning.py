@@ -69,6 +69,7 @@ def week_out(session: DbSession, week: WeekPlan) -> WeekOut:
         .order_by(col(WeekPlanRecipe.cooked), col(WeekPlanRecipe.added_at))
     ).all()
     names = _user_names(session)
+    household = get_settings().household_servings
     open_items = session.exec(
         select(func.count())
         .select_from(ShoppingItem)
@@ -82,6 +83,8 @@ def week_out(session: DbSession, week: WeekPlan) -> WeekOut:
             PlanEntryOut(
                 recipe=summary(recipe, last),
                 servings=entry.servings,
+                units=planning.plan_units(entry, recipe, household),
+                cooked_units=entry.cooked_units,
                 cooked=entry.cooked,
                 added_by=names.get(entry.added_by_id),
             )
@@ -155,21 +158,25 @@ def update_week_entry(
     ).first()
     if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "recipe not in this week")
-    if body.cooked is not None:
-        entry.cooked = body.cooked
     recipe = session.get(Recipe, recipe_id)
+    household = get_settings().household_servings
     if body.servings is not None:
         servings = (
             body.servings
-            if recipe and recipe.kind == RecipeKind.pet
-            else planning.household_servings(body.servings, get_settings().household_servings)
+            if recipe.kind == RecipeKind.pet
+            else planning.household_servings(body.servings, household)
         )
-    else:
-        servings = None
-    if servings is not None and servings != entry.servings:
-        entry.servings = servings
-        session.flush()
-        planning.sync_recipe_items(session, week_id)
+        if servings != entry.servings:
+            entry.servings = servings
+            session.flush()
+            planning.sync_recipe_items(session, week_id)
+    cooked_units = entry.cooked_units
+    if body.cooked is not None:
+        cooked_units = planning.plan_units(entry, recipe, household) if body.cooked else 0
+    if body.cooked_units is not None:
+        cooked_units = body.cooked_units
+    # Also re-clamps after a servings change.
+    planning.set_cooked_units(entry, recipe, cooked_units, household)
     session.add(entry)
     session.commit()
     broker.publish("week", week_id=week.id)

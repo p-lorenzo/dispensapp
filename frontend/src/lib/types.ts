@@ -83,6 +83,10 @@ export interface RecipeInput {
 export interface PlanEntry {
 	recipe: RecipeSummary;
 	servings: number;
+	/** Plan units: days for pet recipes, household meals for human ones. */
+	units: number;
+	/** Units already prepared; `cooked` is true once all of them are. */
+	cooked_units: number;
 	cooked: boolean;
 	added_by: string | null;
 }

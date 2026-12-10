@@ -200,6 +200,22 @@ def household_servings(servings: int, household: int) -> int:
     return max(1, math.ceil(servings / household)) * household
 
 
+def unit_servings(recipe: Recipe, household: int) -> int:
+    """Servings in one plan unit: a day for pet recipes, a household meal for human ones."""
+    return 1 if recipe.kind == RecipeKind.pet else max(household, 1)
+
+
+def plan_units(entry: WeekPlanRecipe, recipe: Recipe, household: int) -> int:
+    return max(1, math.ceil(entry.servings / unit_servings(recipe, household)))
+
+
+def set_cooked_units(entry: WeekPlanRecipe, recipe: Recipe, cooked_units: int, household: int) -> None:
+    """Record how many plan units are prepared, clamped to what is planned."""
+    units = plan_units(entry, recipe, household)
+    entry.cooked_units = min(max(cooked_units, 0), units)
+    entry.cooked = entry.cooked_units >= units
+
+
 def add_recipe_to_week(
     session: Session,
     week: WeekPlan,
@@ -229,6 +245,7 @@ def add_recipe_to_week(
         session.add(entry)
     elif servings:
         entry.servings = servings if is_pet else household_servings(servings, household)
+        set_cooked_units(entry, recipe, entry.cooked_units, household)
     session.flush()
     sync_recipe_items(session, week.id)
     return entry
