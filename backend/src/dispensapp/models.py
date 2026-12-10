@@ -47,6 +47,11 @@ class RecurringMode(StrEnum):
     suggest = "suggest"
 
 
+class MealSlot(StrEnum):
+    lunch = "lunch"
+    dinner = "dinner"
+
+
 class User(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     username: str = Field(unique=True, index=True)
@@ -109,8 +114,10 @@ class RecipeIngredient(SQLModel, table=True):
 
 class WeekPlan(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
-    # Always a Monday.
-    week_start: date = Field(unique=True, index=True)
+    # Date the cycle was opened.
+    week_start: date = Field(index=True)
+    # NULL means this is the active cycle; set when closed manually.
+    closed_at: datetime | None = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -152,3 +159,26 @@ class ShoppingItem(SQLModel, table=True):
     # Last-write-wins clock for offline check/uncheck replays.
     updated_at: datetime = Field(default_factory=utcnow)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class DinderSession(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("week_plan_id", "day", "meal_slot", "user_id"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    week_plan_id: int = Field(foreign_key="weekplan.id", index=True)
+    day: date = Field(index=True)
+    meal_slot: MealSlot
+    user_id: int = Field(foreign_key="user.id", index=True)
+    completed_at: datetime | None = Field(default=None)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class DinderVote(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("session_id", "recipe_id"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: int = Field(foreign_key="dindersession.id", index=True)
+    recipe_id: int = Field(foreign_key="recipe.id", index=True)
+    liked: bool
+    voted_at: datetime = Field(default_factory=utcnow)

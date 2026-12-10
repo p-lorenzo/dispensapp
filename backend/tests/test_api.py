@@ -1,9 +1,8 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from conftest import items, make_recipe
 
 from dispensapp.models import ShoppingItem
-from dispensapp.services.planning import active_week_start
 
 
 def test_requires_auth(app):
@@ -28,9 +27,31 @@ def test_bearer_token(client, app):
         assert agent.get("/api/auth/me", headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
-def test_active_week_rolls_over_on_sunday():
-    assert active_week_start(date(2026, 12, 6)) == date(2026, 12, 7)  # Sunday -> next Monday
-    assert active_week_start(date(2026, 12, 9)) == date(2026, 12, 7)  # Wednesday
+def test_close_active_week_archives_and_starts_clean(client, week):
+    main = make_recipe(client, "Pasta", [("pasta", 200, "g")])
+    side = make_recipe(client, "Patate", [("patate", 400, "g")], is_side=True)
+    pet = make_recipe(client, "Pollo cani", [("pollo", 250, "g")], servings=1, kind="pet")
+    for r in (main, side, pet):
+        client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r["id"]})
+    client.post(f"/api/weeks/{week['id']}/shopping/items", json={"text": "cracker"})
+
+    closed_resp = client.post("/api/weeks/active/close")
+    assert closed_resp.status_code == 200
+    new_week = closed_resp.json()
+    assert new_week["id"] != week["id"]
+    assert new_week["is_active"] is True
+    assert new_week["closed_at"] is None
+    assert new_week["entries"] == []
+    assert items(client, new_week["id"]) == {}
+
+    # Old week is archived and still preserves recipe history (last_planned).
+    old_week = client.get(f"/api/weeks/{week['id']}").json()
+    assert old_week["is_active"] is False
+    assert old_week["closed_at"] is not None
+    assert client.get(f"/api/recipes/{main['id']}").json()["last_planned"] == week["week_start"]
+
+    # Active week stays the same new week on subsequent fetches.
+    assert client.get("/api/weeks/active").json()["id"] == new_week["id"]
 
 
 def test_recipe_import_dedupes_by_source_url(client):
@@ -158,19 +179,18 @@ def test_recurring_items_and_new_week_seeding(client, week, session):
     client.post(f"/api/weeks/{week['id']}/shopping/suggestions/{sug}")
     assert client.get(f"/api/weeks/{week['id']}/shopping").json()["suggestions"] == []
 
-    # Leave a manual item unchecked: it moves to next week, along with the auto recurring item.
+    # Unchecked manual items are cleared on manual week close; only auto recurring items are seeded.
     client.post(f"/api/weeks/{week['id']}/shopping/items", json={"text": "cracker"})
     bought = client.post(f"/api/weeks/{week['id']}/shopping/items", json={"text": "biscotti"}).json()
     client.patch(f"/api/shopping/items/{bought['id']}", json={"checked": True})
 
-    next_start = date.fromisoformat(week["week_start"]) + timedelta(days=7)
-    nxt = client.get(f"/api/weeks/by-date/{next_start}").json()
+    nxt = client.post("/api/weeks/active/close").json()
     labels = sorted(
         i["label"]
         for s in client.get(f"/api/weeks/{nxt['id']}/shopping").json()["sections"]
         for i in s["items"]
     )
-    assert labels == ["Cracker", "Latte"]
+    assert labels == ["Latte"]
     assert session.get(ShoppingItem, bought["id"]).checked
 
 
@@ -391,3 +411,171 @@ def test_human_meals_are_cooked_in_household_units(client, week):
     assert (e["cooked_units"], e["cooked"]) == (3, True)
     e = _entry(client.patch(f"{url}/{r['id']}", json={"cooked": False}).json(), r["id"])
     assert (e["cooked_units"], e["cooked"]) == (0, False)
+
+
+def test_migration_0005_archives_older_weeks_and_creates_dinder(tmp_path, monkeypatch):
+    from alembic import command
+    from sqlalchemy import text
+
+    from dispensapp import config, db
+
+    monkeypatch.setenv("DISPENSAPP_DATA_DIR", str(tmp_path))
+    config.get_settings.cache_clear()
+    db.get_engine.cache_clear()
+    try:
+        cfg = db.alembic_config()
+        command.upgrade(cfg, "0004")
+        with db.get_engine().begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO weekplan (week_start, created_at) "
+                    "VALUES ('2026-11-30', '2026-11-30 10:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO weekplan (week_start, created_at) "
+                    "VALUES ('2026-12-07', '2026-12-07 10:00:00')"
+                )
+            )
+        command.upgrade(cfg, "head")
+        with db.get_engine().connect() as conn:
+            rows = conn.execute(text("SELECT id, closed_at FROM weekplan ORDER BY id")).all()
+            assert rows[0][1] is not None
+            assert rows[1][1] is None
+            assert conn.execute(text("SELECT count(*) FROM dindersession")).scalar_one() == 0
+            assert conn.execute(text("SELECT count(*) FROM dindervote")).scalar_one() == 0
+    finally:
+        db.get_engine().dispose()
+        config.get_settings.cache_clear()
+        db.get_engine.cache_clear()
+
+
+def test_dinder_round_progression_secrecy_and_matching(client, partner_client, week):
+    m1 = make_recipe(client, "Pasta", [("pasta", 200, "g")], servings=2)
+    m2 = make_recipe(client, "Curry", [("ceci", 400, "g")], servings=4)
+    m_cooked = make_recipe(client, "Zuppa", [("lenticchie", 200, "g")])
+    s1 = make_recipe(client, "Patate", [("patate", 500, "g")], is_side=True)
+    s_cooked = make_recipe(client, "Insalata", [("lattuga", 1, None)], is_side=True)
+    pet = make_recipe(client, "Pollo cani", [("pollo", 250, "g")], servings=1, kind="pet")
+
+    for r in (m1, m2, m_cooked, s1, s_cooked, pet):
+        client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r["id"]})
+    client.patch(f"/api/weeks/{week['id']}/recipes/{m_cooked['id']}", json={"cooked": True})
+    client.patch(f"/api/weeks/{week['id']}/recipes/{s_cooked['id']}", json={"cooked": True})
+
+    # Initial state: 2 uncooked mains + 1 uncooked side; pet and cooked recipes excluded.
+    state = client.get("/api/dinder/today").json()
+    lunch = state["lunch"]
+    assert state["household_ready"] is True
+    assert lunch["current_round"] == "mains"
+    assert [c["recipe"]["title"] for c in lunch["remaining_mains"]] == ["Pasta", "Curry"]
+    assert [c["recipe"]["title"] for c in lunch["remaining_sides"]] == ["Patate"]
+    # Curry is 4 servings, planned for 2 -> ingredients scaled to 200 g.
+    assert lunch["remaining_mains"][1]["ingredients"] == ["200 g Ceci"]
+    assert lunch["matched_mains"] is None
+    assert lunch["matched_sides"] is None
+
+    # Lorenzo swipes mains -> transitions automatically to sides round.
+    s = client.post(
+        "/api/dinder/today/lunch/votes", json={"recipe_id": m1["id"], "liked": True}
+    ).json()["lunch"]
+    assert s["current_round"] == "mains" and s["voted_count"] == 1
+    s = client.post(
+        "/api/dinder/today/lunch/votes", json={"recipe_id": m2["id"], "liked": False}
+    ).json()["lunch"]
+    assert s["current_round"] == "sides" and s["my_completed"] is False
+
+    # Lorenzo finishes sides -> waiting for Giada, matches stay hidden.
+    s = client.post(
+        "/api/dinder/today/lunch/votes", json={"recipe_id": s1["id"], "liked": True}
+    ).json()["lunch"]
+    assert s["my_completed"] is True
+    assert s["results_ready"] is False
+    assert s["waiting_for"] == ["Giada"]
+    assert s["matched_mains"] is None
+    assert s["matched_sides"] is None
+
+    # Giada checks before swiping: still hidden.
+    g0 = partner_client.get("/api/dinder/today").json()["lunch"]
+    assert g0["my_completed"] is False
+    assert g0["results_ready"] is False
+    assert g0["matched_mains"] is None
+
+    # Giada likes Pasta, likes Curry, likes Patate -> Pasta & Patate match; Curry stays hidden.
+    partner_client.post("/api/dinder/today/lunch/votes", json={"recipe_id": m1["id"], "liked": True})
+    partner_client.post("/api/dinder/today/lunch/votes", json={"recipe_id": m2["id"], "liked": True})
+    g_done = partner_client.post(
+        "/api/dinder/today/lunch/votes", json={"recipe_id": s1["id"], "liked": True}
+    ).json()["lunch"]
+    assert g_done["results_ready"] is True
+    assert [c["recipe"]["title"] for c in g_done["matched_mains"]] == ["Pasta"]
+    assert [c["recipe"]["title"] for c in g_done["matched_sides"]] == ["Patate"]
+
+    # Marking a matched recipe cooked keeps it visible in results with cooked=True.
+    client.patch(f"/api/weeks/{week['id']}/recipes/{m1['id']}", json={"cooked": True})
+    after_cook = client.get("/api/dinder/today").json()["lunch"]
+    assert after_cook["matched_mains"][0]["recipe"]["id"] == m1["id"]
+    assert after_cook["matched_mains"][0]["cooked"] is True
+
+
+def test_dinder_undo_reset_zero_matches_and_week_close(client, partner_client, week):
+    m1 = make_recipe(client, "Pasta", [("pasta", 200, "g")])
+    m2 = make_recipe(client, "Riso", [("riso", 200, "g")])
+    for r in (m1, m2):
+        client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r["id"]})
+
+    # Vote + undo mid-session.
+    s1 = client.post(
+        "/api/dinder/today/dinner/votes", json={"recipe_id": m1["id"], "liked": True}
+    ).json()["dinner"]
+    assert s1["voted_count"] == 1 and s1["can_undo"] is True
+    s_undone = client.delete("/api/dinder/today/dinner/votes/last").json()["dinner"]
+    assert s_undone["voted_count"] == 0 and s_undone["can_undo"] is False
+
+    # Disjoint likes -> 0 matches revealed.
+    client.post("/api/dinder/today/dinner/votes", json={"recipe_id": m1["id"], "liked": True})
+    client.post("/api/dinder/today/dinner/votes", json={"recipe_id": m2["id"], "liked": False})
+    partner_client.post("/api/dinder/today/dinner/votes", json={"recipe_id": m1["id"], "liked": False})
+    res = partner_client.post(
+        "/api/dinder/today/dinner/votes", json={"recipe_id": m2["id"], "liked": True}
+    ).json()["dinner"]
+    assert res["results_ready"] is True
+    assert res["matched_mains"] == []
+    assert res["matched_sides"] == []
+
+    # Once revealed, undo and scope="me" reset are rejected; scope="all" resets cleanly.
+    assert client.delete("/api/dinder/today/dinner/votes/last").status_code == 409
+    assert client.post("/api/dinder/today/dinner/reset", json={"scope": "me"}).status_code == 409
+    reset_state = client.post("/api/dinder/today/dinner/reset", json={"scope": "all"}).json()["dinner"]
+    assert reset_state["results_ready"] is False
+    assert reset_state["my_completed"] is False
+    assert reset_state["voted_count"] == 0
+
+    # Deleting a recipe that has votes does not violate FK constraints.
+    client.post("/api/dinder/today/dinner/votes", json={"recipe_id": m1["id"], "liked": True})
+    assert client.delete(f"/api/recipes/{m1['id']}").status_code == 204
+
+    # Closing the week resets Dinder to the newly opened week.
+    new_week = client.post("/api/weeks/active/close").json()
+    fresh = client.get("/api/dinder/today").json()
+    assert fresh["week_id"] == new_week["id"]
+    assert fresh["dinner"]["total_count"] == 0
+
+
+def test_dinder_requires_at_least_two_users(app):
+    from conftest import _make_user
+    from fastapi.testclient import TestClient
+
+    _make_user("solo", "Solo")
+    with TestClient(app) as solo:
+        login = solo.post("/api/auth/login", json={"username": "solo", "password": "password123"})
+        assert login.status_code == 200
+        week = solo.get("/api/weeks/active").json()
+        r = make_recipe(solo, "Pasta", [("pasta", 200, "g")])
+        solo.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r["id"]})
+        done = solo.post("/api/dinder/today/lunch/votes", json={"recipe_id": r["id"], "liked": True}).json()
+        assert done["household_ready"] is False
+        assert done["lunch"]["my_completed"] is True
+        assert done["lunch"]["results_ready"] is False
+        assert done["lunch"]["matched_mains"] is None

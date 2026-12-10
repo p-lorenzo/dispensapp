@@ -135,7 +135,7 @@
 	<header class="spread">
 		<div>
 			<h1>Spesa</h1>
-			{#if data}<p class="muted small" style="margin:0.1rem 0 0">Settimana {weekLabel(data.week_start)}</p>{/if}
+			{#if data}<p class="muted small" style="margin:0.1rem 0 0">{weekLabel(data.week_start, data.closed_at)}</p>{/if}
 		</div>
 		{#if allItems.length}
 			<button class="chip" class:on={hideChecked} onclick={() => (hideChecked = !hideChecked)}>

@@ -139,7 +139,13 @@
 	<h2>Settimane passate</h2>
 	<ul class="list card">
 		{#each weeks as w (w.id)}
-			<li><span class="grow">{weekLabel(w.week_start)}</span><span class="muted small">{w.recipes} ricette</span></li>
+			<li>
+				<span class="grow">
+					{weekLabel(w.week_start, w.closed_at)}
+					{#if !w.closed_at}<span class="muted small"> · attiva</span>{/if}
+				</span>
+				<span class="muted small">{w.recipes} ricette</span>
+			</li>
 		{/each}
 	</ul>
 

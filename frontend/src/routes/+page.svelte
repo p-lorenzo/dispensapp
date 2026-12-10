@@ -1,20 +1,19 @@
 <script lang="ts">
 	import { api, qs } from '#lib/api.ts';
-	import { addDays, weekLabel, weeksAgo } from '#lib/format.ts';
+	import { weekLabel, weeksAgo } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
 	import { activeWeek } from '#lib/week.svelte.ts';
 	import Thumb from '#lib/components/Thumb.svelte';
 	import type { PlanEntry, RecipeSummary, Week } from '#lib/types.ts';
 
-	// null = the active week; otherwise the Monday of a week being browsed.
-	let viewing = $state<string | null>(null);
-	let other = $state<Week | null>(null);
 	let ideas = $state<RecipeSummary[]>([]);
 	let error = $state('');
 	// Open "how many did you prepare?" picker: one entry at a time.
 	let cooking = $state<{ recipeId: number; n: number } | null>(null);
+	let confirmClose = $state(false);
+	let closing = $state(false);
 
-	const week = $derived(viewing ? other : activeWeek.week);
+	const week = $derived(activeWeek.week);
 	// Side dishes (contorni) and pet recipes are listed apart and never count as human meals.
 	const humanEntries = $derived(week?.entries.filter((e) => e.recipe.kind !== 'pet') ?? []);
 	const mains = $derived(humanEntries.filter((e) => !e.recipe.is_side));
@@ -22,6 +21,9 @@
 	const petEntries = $derived(week?.entries.filter((e) => e.recipe.kind === 'pet') ?? []);
 	const planned = $derived(humanEntries.length);
 	// A plan unit is a household meal for human recipes (2 servings) and a day for pet ones.
+	const remainingMains = $derived(mains.filter((e) => !e.cooked).length);
+	const remainingSides = $derived(sides.filter((e) => !e.cooked).length);
+	const remainingPets = $derived(petEntries.filter((e) => !e.cooked).length);
 	const step = $derived(week?.household_servings ?? 2);
 	const left = (entries: PlanEntry[]) => entries.reduce((n, e) => n + e.units - e.cooked_units, 0);
 	const total = (entries: PlanEntry[]) => entries.reduce((n, e) => n + e.units, 0);
@@ -37,8 +39,7 @@
 	async function load() {
 		try {
 			error = '';
-			if (viewing) other = await api.get<Week>(`/api/weeks/by-date/${viewing}`);
-			else await activeWeek.load();
+			await activeWeek.load();
 		} catch {
 			error = 'Impossibile caricare la settimana.';
 		}
@@ -51,26 +52,29 @@
 
 	$effect(() => {
 		void live.v.week;
-		void viewing;
 		load();
 	});
 	$effect(() => {
 		void live.v.recipes;
 		void activeWeek.week;
-		if (!viewing) loadIdeas().catch(() => {});
+		loadIdeas().catch(() => {});
 	});
 
-	function shift(days: number) {
-		const base = week?.week_start;
-		if (!base) return;
-		const target = addDays(base, days);
-		viewing = target === activeWeek.week?.week_start ? null : target;
+	async function mutate(fn: () => Promise<Week>) {
+		activeWeek.week = await fn();
 	}
 
-	async function mutate(fn: () => Promise<Week>) {
-		const updated = await fn();
-		if (viewing) other = updated;
-		else activeWeek.week = updated;
+	async function closeWeek() {
+		closing = true;
+		error = '';
+		try {
+			await activeWeek.close();
+			confirmClose = false;
+		} catch {
+			error = 'Impossibile concludere la settimana.';
+		} finally {
+			closing = false;
+		}
 	}
 
 	const patch = (recipeId: number, body: { servings?: number; cooked_units?: number }) =>
@@ -146,12 +150,13 @@
 
 <main class="page">
 	<header class="spread">
-		<button class="icon-btn" onclick={() => shift(-7)} aria-label="Settimana precedente">‹</button>
-		<div class="title">
-			<h1>{week?.is_active ? 'Questa settimana' : 'Settimana'}</h1>
-			{#if week}<p class="muted small">{weekLabel(week.week_start)}</p>{/if}
+		<div>
+			<h1>Questa settimana</h1>
+			{#if week}<p class="muted small">{weekLabel(week.week_start, week.closed_at)}</p>{/if}
 		</div>
-		<button class="icon-btn" onclick={() => shift(7)} aria-label="Settimana successiva">›</button>
+		{#if week}
+			<button class="btn small" onclick={() => (confirmClose = true)}>Concludi settimana</button>
+		{/if}
 	</header>
 
 	{#if error}<p class="banner error">{error}</p>{/if}
@@ -174,6 +179,21 @@
 			</div>
 			<a class="btn primary small" href="/spesa">🛒 {week.open_items} da comprare</a>
 		</section>
+
+		<a class="dinder-cta card" href="/dinder">
+			<span class="dinder-icon" aria-hidden="true">🔥</span>
+			<div class="dinder-copy">
+				<strong>Dinder · Cosa cuciniamo oggi?</strong>
+				<span class="muted small">
+					{#if remainingMains > 0}
+						{remainingMains} {remainingMains === 1 ? 'ricetta' : 'ricette'}{#if remainingSides > 0} e {remainingSides} {remainingSides === 1 ? 'contorno' : 'contorni'}{/if} da scegliere per pranzo o cena
+					{:else}
+						Apri per vedere i match di oggi o fare swipe
+					{/if}
+				</span>
+			</div>
+			<span class="dinder-arrow" aria-hidden="true">›</span>
+		</a>
 
 		{#if planned === 0}
 			<div class="empty">
@@ -205,7 +225,7 @@
 			<a class="btn" style="width:100%; margin-top:0.5rem" href="/pets">＋ Gestisci ricette Pets</a>
 		{/if}
 
-		{#if !viewing && ideas.length}
+		{#if ideas.length}
 			<h2>Idee: non le fate da un po'</h2>
 			<ul class="ideas">
 				{#each ideas as r (r.id)}
@@ -220,6 +240,42 @@
 		{/if}
 	{/if}
 </main>
+
+{#if confirmClose && week}
+	<div class="modal-backdrop" role="presentation" onclick={() => !closing && (confirmClose = false)}>
+		<div
+			class="modal card stack"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="close-week-title"
+			tabindex="-1"
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => e.key === 'Escape' && !closing && (confirmClose = false)}
+		>
+			<h2 id="close-week-title" style="margin:0">Concludi questa settimana?</h2>
+			<p class="small muted" style="margin:0">
+				Il ciclo aperto <strong>{weekLabel(week.week_start, week.closed_at)}</strong> verrà archiviato nello storico e
+				ripartirete da una nuova settimana pulita (con i soli prodotti ricorrenti "Sempre").
+			</p>
+			<ul class="close-summary small">
+				<li>{remainingMains} {remainingMains === 1 ? 'ricetta principale' : 'ricette principali'} da fare</li>
+				{#if remainingSides > 0}
+					<li>{remainingSides} {remainingSides === 1 ? 'contorno' : 'contorni'} da fare</li>
+				{/if}
+				{#if remainingPets > 0}
+					<li>{remainingPets} {remainingPets === 1 ? 'ricetta Pets' : 'ricette Pets'} da fare</li>
+				{/if}
+				<li>{week.open_items} {week.open_items === 1 ? 'prodotto ancora da comprare' : 'prodotti ancora da comprare'} in spesa</li>
+			</ul>
+			<div class="row" style="justify-content:flex-end">
+				<button class="btn" disabled={closing} onclick={() => (confirmClose = false)}>Annulla</button>
+				<button class="btn primary" disabled={closing} onclick={closeWeek}>
+					{closing ? 'Chiusura…' : 'Concludi e inizia nuova'}
+				</button>
+			</div>
+		</div>
+	</div>
+{/if}
 
 <style>
 	.progress {
@@ -242,9 +298,6 @@
 		flex-direction: column;
 		gap: 0.4rem;
 	}
-	header .title {
-		text-align: center;
-	}
 	header p {
 		margin: 0.1rem 0 0;
 	}
@@ -252,8 +305,38 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		gap: 0.75rem;
 		padding: 0.75rem 1rem;
-		margin: 1rem 0;
+		margin: 1rem 0 0.75rem;
+	}
+	.dinder-cta {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.8rem 1rem;
+		margin: 0 0 1rem;
+		text-decoration: none;
+		border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+		background: linear-gradient(
+			135deg,
+			color-mix(in srgb, var(--accent) 16%, var(--surface)),
+			var(--surface)
+		);
+	}
+	.dinder-icon {
+		font-size: 1.6rem;
+		line-height: 1;
+	}
+	.dinder-copy {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+	}
+	.dinder-arrow {
+		font-size: 1.5rem;
+		color: var(--muted);
 	}
 	.entries,
 	.ideas {
@@ -333,5 +416,26 @@
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
+	}
+	.modal-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		background: rgb(0 0 0 / 0.45);
+		display: grid;
+		place-items: center;
+		padding: 1rem;
+	}
+	.modal {
+		width: min(100%, 420px);
+		padding: 1.25rem;
+	}
+	.close-summary {
+		margin: 0;
+		padding-left: 1.25rem;
+		color: var(--text);
+	}
+	.close-summary li + li {
+		margin-top: 0.25rem;
 	}
 </style>

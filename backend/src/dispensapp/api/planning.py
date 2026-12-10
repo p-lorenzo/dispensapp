@@ -1,6 +1,6 @@
 """Weekly plan, shopping list and recurring items."""
 
-from datetime import UTC, date
+from datetime import UTC
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -78,7 +78,8 @@ def week_out(session: DbSession, week: WeekPlan) -> WeekOut:
     return WeekOut(
         id=week.id,
         week_start=week.week_start,
-        is_active=week.week_start == planning.active_week_start(date.today()),
+        closed_at=week.closed_at,
+        is_active=week.closed_at is None,
         entries=[
             PlanEntryOut(
                 recipe=summary(recipe, last),
@@ -110,21 +111,26 @@ def list_weeks(
     rows = session.exec(
         select(WeekPlan, func.coalesce(counts.c.n, 0))
         .outerjoin(counts, counts.c.week_plan_id == WeekPlan.id)
-        .order_by(col(WeekPlan.week_start).desc())
+        .order_by(col(WeekPlan.id).desc())
         .limit(limit)
     ).all()
-    return [WeekBrief(id=w.id, week_start=w.week_start, recipes=n) for w, n in rows]
+    return [WeekBrief(id=w.id, week_start=w.week_start, closed_at=w.closed_at, recipes=n) for w, n in rows]
 
 
 @router.get("/weeks/active")
 def active_week(session: DbSession, _user: CurrentUser) -> WeekOut:
-    week = planning.get_or_create_week(session, planning.active_week_start(date.today()))
+    week = planning.get_or_create_active_week(session)
     return week_out(session, week)
 
 
-@router.get("/weeks/by-date/{day}")
-def week_by_date(day: date, session: DbSession, _user: CurrentUser) -> WeekOut:
-    return week_out(session, planning.get_or_create_week(session, day))
+@router.post("/weeks/active/close")
+def close_active_week(session: DbSession, _user: CurrentUser) -> WeekOut:
+    new_week = planning.close_active_week(session)
+    session.commit()
+    session.refresh(new_week)
+    broker.publish("week", week_id=new_week.id)
+    broker.publish("dinder")
+    return week_out(session, new_week)
 
 
 @router.get("/weeks/{week_id}")
@@ -143,6 +149,7 @@ def add_to_week(week_id: int, body: PlanEntryIn, session: DbSession, user: Curre
     )
     session.commit()
     broker.publish("week", week_id=week.id)
+    broker.publish("dinder")
     return week_out(session, week)
 
 
@@ -180,6 +187,7 @@ def update_week_entry(
     session.add(entry)
     session.commit()
     broker.publish("week", week_id=week.id)
+    broker.publish("dinder")
     return week_out(session, week)
 
 
@@ -189,6 +197,7 @@ def remove_from_week(week_id: int, recipe_id: int, session: DbSession, _user: Cu
     planning.remove_recipe_from_week(session, week, recipe_id)
     session.commit()
     broker.publish("week", week_id=week.id)
+    broker.publish("dinder")
     return week_out(session, week)
 
 
@@ -243,6 +252,7 @@ def shopping_out(session: DbSession, week: WeekPlan) -> ShoppingOut:
     return ShoppingOut(
         week_id=week.id,
         week_start=week.week_start,
+        closed_at=week.closed_at,
         sections=sections,
         suggestions=[
             SuggestionOut(
@@ -383,7 +393,7 @@ def create_recurring(body: RecurringIn, session: DbSession, _user: CurrentUser) 
     session.flush()
     if rec.mode == RecurringMode.auto:
         # Also put it on the list being shopped for now, not only on future weeks.
-        week = planning.get_or_create_week(session, planning.active_week_start(date.today()))
+        week = planning.get_or_create_active_week(session)
         already = session.exec(
             select(ShoppingItem).where(
                 ShoppingItem.week_plan_id == week.id, ShoppingItem.product_id == product.id

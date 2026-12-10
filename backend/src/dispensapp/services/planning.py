@@ -3,9 +3,8 @@
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from ..models import (
@@ -25,39 +24,39 @@ from ..units import parse_quick_add, round_for_shopping, to_base
 from .catalog import get_or_create_product
 
 
-def week_start_for(day: date) -> date:
-    return day - timedelta(days=day.weekday())
-
-
-def active_week_start(today: date) -> date:
-    """The week being planned or shopped for.
-
-    Planning happens on Sunday/Monday, so on Sunday the active week is the next one.
-    """
-    start = week_start_for(today)
-    return start + timedelta(days=7) if today.weekday() == 6 else start
-
-
-def get_or_create_week(session: Session, week_start: date) -> WeekPlan:
-    week_start = week_start_for(week_start)
-    week = session.exec(select(WeekPlan).where(WeekPlan.week_start == week_start)).first()
+def get_or_create_active_week(session: Session) -> WeekPlan:
+    """Return the single open cycle, creating one if none exists yet."""
+    week = session.exec(
+        select(WeekPlan)
+        .where(col(WeekPlan.closed_at).is_(None))
+        .order_by(col(WeekPlan.id).desc())
+    ).first()
     if week:
         return week
-    week = WeekPlan(week_start=week_start)
+    week = WeekPlan(week_start=date.today())
     session.add(week)
-    try:
-        session.flush()
-    except IntegrityError:
-        # The other phone created it at the same moment.
-        session.rollback()
-        return session.exec(select(WeekPlan).where(WeekPlan.week_start == week_start)).one()
+    session.flush()
     _seed_week(session, week)
     session.commit()
     session.refresh(week)
     return week
 
 
+def close_active_week(session: Session) -> WeekPlan:
+    """Archive all open cycles and immediately open a fresh empty cycle."""
+    now = utcnow()
+    for open_week in session.exec(select(WeekPlan).where(col(WeekPlan.closed_at).is_(None))).all():
+        open_week.closed_at = now
+        session.add(open_week)
+    new_week = WeekPlan(week_start=date.today())
+    session.add(new_week)
+    session.flush()
+    _seed_week(session, new_week)
+    return new_week
+
+
 def _seed_week(session: Session, week: WeekPlan) -> None:
+    """Pre-populate a newly opened cycle with auto recurring items only."""
     for rec in session.exec(select(RecurringItem).where(RecurringItem.mode == RecurringMode.auto)):
         session.add(
             ShoppingItem(
@@ -68,29 +67,6 @@ def _seed_week(session: Session, week: WeekPlan) -> None:
                 source=ItemSource.recurring,
             )
         )
-    previous = session.exec(
-        select(WeekPlan)
-        .where(WeekPlan.week_start < week.week_start)
-        .order_by(col(WeekPlan.week_start).desc())
-    ).first()
-    if previous:
-        leftovers = session.exec(
-            select(ShoppingItem).where(
-                ShoppingItem.week_plan_id == previous.id,
-                ShoppingItem.source == ItemSource.manual,
-                col(ShoppingItem.checked).is_(False),
-            )
-        )
-        for item in leftovers:
-            session.add(
-                ShoppingItem(
-                    week_plan_id=week.id,
-                    product_id=item.product_id,
-                    qty=item.qty,
-                    unit=item.unit,
-                    source=ItemSource.manual,
-                )
-            )
     session.flush()
 
 

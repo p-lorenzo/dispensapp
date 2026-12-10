@@ -27,6 +27,11 @@ class ActiveWeek {
 		const week = this.week ?? (await this.load());
 		this.week = await api.patch<Week>(`/api/weeks/${week.id}/recipes/${recipeId}`, { servings });
 	}
+
+	async close() {
+		this.week = await api.post<Week>('/api/weeks/active/close');
+		return this.week;
+	}
 }
 
 export const activeWeek = new ActiveWeek();

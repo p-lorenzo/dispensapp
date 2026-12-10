@@ -5,6 +5,7 @@ export type RecipeKind = 'human' | 'pet';
 export type RecipeStatus = 'draft' | 'ready';
 export type ItemSource = 'recipe' | 'recurring' | 'manual';
 export type RecurringMode = 'auto' | 'suggest';
+export type MealSlot = 'lunch' | 'dinner';
 
 export interface User {
 	id: number;
@@ -94,6 +95,7 @@ export interface PlanEntry {
 export interface Week {
 	id: number;
 	week_start: string;
+	closed_at: string | null;
 	is_active: boolean;
 	entries: PlanEntry[];
 	open_items: number;
@@ -104,6 +106,7 @@ export interface Week {
 export interface WeekBrief {
 	id: number;
 	week_start: string;
+	closed_at: string | null;
 	recipes: number;
 }
 
@@ -137,6 +140,7 @@ export interface ShoppingSection {
 export interface Shopping {
 	week_id: number;
 	week_start: string;
+	closed_at: string | null;
 	sections: ShoppingSection[];
 	suggestions: { recurring_id: number; product_id: number; label: string; display_qty: string }[];
 	pantry_check: { product_id: number; label: string; recipes: RecipeRef[] }[];
@@ -151,4 +155,40 @@ export interface Recurring {
 	unit: string | null;
 	display_qty: string;
 	mode: RecurringMode;
+}
+
+export interface DinderCard {
+	recipe: RecipeSummary;
+	servings: number;
+	units: number;
+	cooked_units: number;
+	cooked: boolean;
+	ingredients: string[];
+}
+
+export interface DinderSlot {
+	meal_slot: MealSlot;
+	total_mains: number;
+	total_sides: number;
+	voted_count: number;
+	total_count: number;
+	can_undo: boolean;
+	my_completed: boolean;
+	results_ready: boolean;
+	household_ready: boolean;
+	waiting_for: string[];
+	current_round: 'mains' | 'sides' | null;
+	remaining_mains: DinderCard[];
+	remaining_sides: DinderCard[];
+	matched_mains: DinderCard[] | null;
+	matched_sides: DinderCard[] | null;
+}
+
+export interface DinderToday {
+	week_id: number;
+	day: string;
+	household_ready: boolean;
+	members: string[];
+	lunch: DinderSlot;
+	dinner: DinderSlot;
 }

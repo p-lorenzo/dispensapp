@@ -15,7 +15,8 @@ API (see [Importing recipes](#importing-recipes-agents)).
 | Recipe | Catalog entry (`kind=human` or `kind=pet`). `status=draft` means imported and awaiting human review; drafts are hidden from the catalog until approved. Pet recipes are authored per 1 day and scaled by planned days. |
 | Product | Canonical item (`name` lowercased) shared by recipe ingredients and list items. Owns the supermarket **aisle** and the **pantry staple** flag. |
 | Pantry staple | Always at home (salt, oil). Excluded from generated lists, shown under "Controlla in dispensa". Common ones are flagged automatically on creation. |
-| Week | Monday-based. The *active* week is the current one, except on Sunday when it is the next one (planning happens Sunday/Monday). |
+| Week | Manual planning/shopping cycle (`closed_at = NULL` for the single active cycle). Closing it archives the cycle and starts a clean one. |
+| Dinder | Tinder-style daily lunch/dinner matcher over the active week's remaining recipes (mains, then sides); matches unlock only when all household members finish. |
 | Shopping item | One row of a week's list. `source` is `recipe` (derived from the plan), `recurring` or `manual`. |
 | Plan unit | What a week entry is planned and cooked in: a **day** for pet recipes, a **household meal** (`DISPENSAPP_HOUSEHOLD_SERVINGS` servings) for human ones. `cooked_units` counts the units prepared so far; `cooked` is true once all are. Cooking never changes the shopping list, which always covers the whole plan. |
 | Recurring item | `auto`: added to every new week. `suggest`: offered as a one-tap chip. |
@@ -31,7 +32,7 @@ API (see [Importing recipes](#importing-recipes-agents)).
   canonicalised but never converted. Countable units (pieces, mazzetto, barattolo…) are rounded up.
 - Manual quick-add parses `2 latte`, `500 g farina`, `farina 1 kg`, `uova x6`, and merges into an
   open non-recipe row for the same product.
-- Unchecked manual items carry over to the next week when it is created.
+- Closing the active week archives it, clears planned recipes (human, sides, pets) and manual items, and seeds the new cycle with `auto` recurring items only.
 - Check/uncheck accepts a client timestamp (`at`); the server applies last-write-wins so offline
   replays never override a newer change from the other phone.
 
@@ -109,12 +110,17 @@ Main endpoints:
 | `GET` | `/api/recipes/lookup?url=` | Find a recipe by its source URL (404 if absent). |
 | `POST` / `PUT` / `DELETE` | `/api/recipes[/{id}]` | Create / replace / delete. |
 | `POST` | `/api/recipes/{id}/image` | Multipart image upload. |
-| `GET` | `/api/weeks/active` | Active week (created on demand). |
+| `GET` | `/api/weeks/active` | Active cycle (created on demand). |
+| `POST` | `/api/weeks/active/close` | Archive active cycle and open a fresh one. |
 | `POST` / `PATCH` / `DELETE` | `/api/weeks/{id}/recipes[/{recipe_id}]` | Plan edits. |
 | `GET` | `/api/weeks/{id}/shopping` | List grouped by aisle, suggestions, pantry check. |
 | `POST` | `/api/weeks/{id}/shopping/items` | `{"text": "2 latte"}` quick add. |
 | `PATCH` | `/api/shopping/items/{id}` | `{"checked": true, "at": "<ISO timestamp>"}`. |
-| `GET` | `/api/events` | SSE change notifications (`topic`: recipes, week, products, recurring). |
+| `GET` | `/api/dinder/today` | Today's lunch & dinner Dinder state and matches (once all members finish). |
+| `POST` | `/api/dinder/today/{meal_slot}/votes` | Record a swipe (`{"recipe_id": 1, "liked": true}`). |
+| `DELETE` | `/api/dinder/today/{meal_slot}/votes/last` | Undo last swipe before results are revealed. |
+| `POST` | `/api/dinder/today/{meal_slot}/reset` | Reset swipes (`{"scope": "me" | "all"}`). |
+| `GET` | `/api/events` | SSE change notifications (`topic`: recipes, week, products, recurring, dinder). |
 
 ### Importing recipes (agents)
 

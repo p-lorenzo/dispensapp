@@ -1,10 +1,17 @@
 const dayFmt = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' });
+const weekdayFmt = new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', month: 'short' });
 
-export function weekLabel(weekStart: string): string {
+export function weekLabel(weekStart: string, closedAt?: string | null): string {
 	const start = new Date(`${weekStart}T00:00:00`);
-	const end = new Date(start);
-	end.setDate(start.getDate() + 6);
+	if (!closedAt) return `Dal ${dayFmt.format(start)}`;
+	const endDate = closedAt.slice(0, 10);
+	const end = new Date(`${endDate}T00:00:00`);
 	return `${dayFmt.format(start)} – ${dayFmt.format(end)}`;
+}
+
+export function dayLabel(isoDate: string): string {
+	const text = weekdayFmt.format(new Date(`${isoDate}T00:00:00`));
+	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 export function addDays(isoDate: string, days: number): string {

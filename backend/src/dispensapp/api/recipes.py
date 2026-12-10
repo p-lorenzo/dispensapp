@@ -7,7 +7,7 @@ from sqlmodel import col, func, or_, select
 
 from ..config import get_settings
 from ..events import broker
-from ..models import Product, Recipe, RecipeIngredient, RecipeKind, RecipeStatus, WeekPlanRecipe
+from ..models import DinderVote, Product, Recipe, RecipeIngredient, RecipeKind, RecipeStatus, WeekPlanRecipe
 from ..services import catalog, planning
 from ..units import format_qty
 from .deps import CurrentUser, DbSession
@@ -201,6 +201,10 @@ def delete_recipe(recipe_id: int, session: DbSession, _user: CurrentUser) -> Non
     week_ids = planning.weeks_using_recipe(session, recipe_id)
     for entry in session.exec(select(WeekPlanRecipe).where(WeekPlanRecipe.recipe_id == recipe_id)):
         session.delete(entry)
+    votes_deleted = False
+    for vote in session.exec(select(DinderVote).where(DinderVote.recipe_id == recipe_id)):
+        session.delete(vote)
+        votes_deleted = True
     for ing in session.exec(select(RecipeIngredient).where(RecipeIngredient.recipe_id == recipe_id)):
         session.delete(ing)
     # No ORM relationships are mapped, so flush children before the parent row.
@@ -215,6 +219,8 @@ def delete_recipe(recipe_id: int, session: DbSession, _user: CurrentUser) -> Non
     broker.publish("recipes")
     for week_id in week_ids:
         broker.publish("week", week_id=week_id)
+    if votes_deleted or week_ids:
+        broker.publish("dinder")
 
 
 @router.post("/api/recipes/{recipe_id}/image")

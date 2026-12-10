@@ -1,10 +1,11 @@
 """Request/response bodies. Kept separate from tables so the API can evolve on its own."""
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..models import ItemSource, RecipeKind, RecipeStatus, RecurringMode, SourceType
+from ..models import ItemSource, MealSlot, RecipeKind, RecipeStatus, RecurringMode, SourceType
 
 
 class LoginIn(BaseModel):
@@ -126,6 +127,7 @@ class PlanEntryOut(BaseModel):
 class WeekOut(BaseModel):
     id: int
     week_start: date
+    closed_at: datetime | None = None
     is_active: bool
     entries: list[PlanEntryOut]
     open_items: int
@@ -136,6 +138,7 @@ class WeekOut(BaseModel):
 class WeekBrief(BaseModel):
     id: int
     week_start: date
+    closed_at: datetime | None = None
     recipes: int
 
 
@@ -182,6 +185,7 @@ class PantryCheckOut(BaseModel):
 class ShoppingOut(BaseModel):
     week_id: int
     week_start: date
+    closed_at: datetime | None = None
     sections: list[ShoppingSection]
     suggestions: list[SuggestionOut]
     pantry_check: list[PantryCheckOut]
@@ -227,3 +231,49 @@ class RecurringOut(BaseModel):
     unit: str | None
     display_qty: str
     mode: RecurringMode
+
+
+class DinderCardOut(BaseModel):
+    recipe: RecipeSummary
+    servings: int
+    units: int
+    cooked_units: int
+    cooked: bool
+    ingredients: list[str]
+
+
+class DinderSlotOut(BaseModel):
+    meal_slot: MealSlot
+    total_mains: int
+    total_sides: int
+    voted_count: int
+    total_count: int
+    can_undo: bool
+    my_completed: bool
+    results_ready: bool
+    household_ready: bool
+    waiting_for: list[str]
+    current_round: Literal["mains", "sides"] | None
+    remaining_mains: list[DinderCardOut]
+    remaining_sides: list[DinderCardOut]
+    # Hidden (None) until every household member has finished swiping this slot.
+    matched_mains: list[DinderCardOut] | None = None
+    matched_sides: list[DinderCardOut] | None = None
+
+
+class DinderTodayOut(BaseModel):
+    week_id: int
+    day: date
+    household_ready: bool
+    members: list[str]
+    lunch: DinderSlotOut
+    dinner: DinderSlotOut
+
+
+class DinderVoteIn(BaseModel):
+    recipe_id: int
+    liked: bool
+
+
+class DinderResetIn(BaseModel):
+    scope: Literal["me", "all"] = "all"

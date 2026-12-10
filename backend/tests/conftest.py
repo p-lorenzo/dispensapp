@@ -50,6 +50,14 @@ def client(app):
 
 
 @pytest.fixture
+def partner_client(app, client):
+    with TestClient(app) as c:
+        r = c.post("/api/auth/login", json={"username": "giada", "password": "password123"})
+        assert r.status_code == 200
+        yield c
+
+
+@pytest.fixture
 def week(client):
     return client.get("/api/weeks/active").json()
 

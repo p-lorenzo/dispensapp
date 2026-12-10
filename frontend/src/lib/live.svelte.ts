@@ -4,10 +4,10 @@
  * Pages read `live.v.<topic>` inside an $effect and refetch when it changes, so a
  * check-off on one phone shows up on the other within a second.
  */
-type Topic = 'recipes' | 'week' | 'products' | 'recurring';
+type Topic = 'recipes' | 'week' | 'products' | 'recurring' | 'dinder';
 
 class Live {
-	v = $state<Record<Topic, number>>({ recipes: 0, week: 0, products: 0, recurring: 0 });
+	v = $state<Record<Topic, number>>({ recipes: 0, week: 0, products: 0, recurring: 0, dinder: 0 });
 	connected = $state(false);
 	online = $state(typeof navigator === 'undefined' ? true : navigator.onLine);
 	#source: EventSource | null = null;
