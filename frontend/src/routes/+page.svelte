@@ -13,14 +13,17 @@
 	let error = $state('');
 
 	const week = $derived(viewing ? other : activeWeek.week);
-	// Side dishes (contorni) are listed apart and never count as meals.
-	const mains = $derived(week?.entries.filter((e) => !e.recipe.is_side) ?? []);
-	const sides = $derived(week?.entries.filter((e) => e.recipe.is_side) ?? []);
-	const planned = $derived(week?.entries.length ?? 0);
+	// Side dishes (contorni) and pet recipes are listed apart and never count as human meals.
+	const humanEntries = $derived(week?.entries.filter((e) => e.recipe.kind !== 'pet') ?? []);
+	const mains = $derived(humanEntries.filter((e) => !e.recipe.is_side));
+	const sides = $derived(humanEntries.filter((e) => e.recipe.is_side));
+	const petEntries = $derived(week?.entries.filter((e) => e.recipe.kind === 'pet') ?? []);
+	const planned = $derived(humanEntries.length);
 	const cooked = $derived(mains.filter((e) => e.cooked).length);
-	// Servings move in whole household meals (2 people -> 2, 4, 6...).
+	// Human servings move in whole household meals (2 people -> 2, 4, 6...).
 	const step = $derived(week?.household_servings ?? 2);
 	const meals = $derived(Math.round(mains.reduce((n, e) => n + e.servings, 0) / step));
+	const petDays = $derived(petEntries.reduce((sum, e) => sum + e.servings, 0));
 
 	async function load() {
 		try {
@@ -64,6 +67,9 @@
 	const setServings = (recipeId: number, servings: number) =>
 		servings >= step &&
 		mutate(() => api.patch<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`, { servings }));
+	const setPetDays = (recipeId: number, days: number) =>
+		days >= 1 &&
+		mutate(() => api.patch<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`, { servings: days }));
 	const setCooked = (recipeId: number, value: boolean) =>
 		mutate(() => api.patch<Week>(`/api/weeks/${week!.id}/recipes/${recipeId}`, { cooked: value }));
 	const remove = (recipeId: number) =>
@@ -120,6 +126,9 @@
 				{#if sides.length}
 					<span class="muted"> · {sides.length} {sides.length === 1 ? 'contorno' : 'contorni'}</span>
 				{/if}
+				{#if petEntries.length}
+					<span class="muted"> · 🐾 {petDays} gg</span>
+				{/if}
 			</div>
 			<a class="btn primary small" href="/spesa">🛒 {week.open_items} da comprare</a>
 		</section>
@@ -142,6 +151,37 @@
 				</ul>
 			{/if}
 			<a class="btn" style="width:100%; margin-top:0.75rem" href="/ricette">＋ Aggiungi ricette</a>
+		{/if}
+
+		{#if petEntries.length}
+			<h2>🐾 Pets <span class="muted small">({petDays} {petDays === 1 ? 'giorno' : 'giorni'})</span></h2>
+			<ul class="entries">
+				{#each petEntries as entry (entry.recipe.id)}
+					<li class="card" class:done={entry.cooked}>
+						<a href="/pets/{entry.recipe.id}"><Thumb src={entry.recipe.image_url} size={60} icon="🐾" /></a>
+						<div class="info">
+							<a href="/pets/{entry.recipe.id}" class="name">{entry.recipe.title}</a>
+							<div class="row controls">
+								<div class="stepper pet-stepper" aria-label="Giorni">
+									<button
+										onclick={() => setPetDays(entry.recipe.id, entry.servings - 1)}
+										disabled={entry.servings <= 1}
+										aria-label="Meno giorni">−</button
+									>
+									<span>{entry.servings} {entry.servings === 1 ? 'giorno' : 'giorni'}</span>
+									<button onclick={() => setPetDays(entry.recipe.id, entry.servings + 1)} aria-label="Più giorni">+</button>
+								</div>
+								<label class="row small cooked">
+									<input type="checkbox" checked={entry.cooked} onchange={(e) => setCooked(entry.recipe.id, e.currentTarget.checked)} />
+									fatta
+								</label>
+							</div>
+						</div>
+						<button class="icon-btn" onclick={() => remove(entry.recipe.id)} aria-label="Togli {entry.recipe.title}">✕</button>
+					</li>
+				{/each}
+			</ul>
+			<a class="btn" style="width:100%; margin-top:0.5rem" href="/pets">＋ Gestisci ricette Pets</a>
 		{/if}
 
 		{#if !viewing && ideas.length}
@@ -228,6 +268,9 @@
 		font-size: 0.85rem;
 		min-width: 3.2rem;
 		text-align: center;
+	}
+	.pet-stepper span {
+		min-width: 4.5rem;
 	}
 	.cooked input {
 		width: auto;

@@ -7,7 +7,7 @@ from sqlmodel import col, func, or_, select
 
 from ..config import get_settings
 from ..events import broker
-from ..models import Product, Recipe, RecipeIngredient, RecipeStatus, WeekPlanRecipe
+from ..models import Product, Recipe, RecipeIngredient, RecipeKind, RecipeStatus, WeekPlanRecipe
 from ..services import catalog, planning
 from ..units import format_qty
 from .deps import CurrentUser, DbSession
@@ -23,6 +23,7 @@ def image_url(recipe: Recipe) -> str | None:
 def summary(recipe: Recipe, last_planned: date | None) -> RecipeSummary:
     return RecipeSummary(
         id=recipe.id,
+        kind=recipe.kind,
         title=recipe.title,
         source_type=recipe.source_type,
         source_url=recipe.source_url,
@@ -69,6 +70,7 @@ def recipe_out(session: DbSession, recipe: Recipe) -> RecipeOut:
 def _data(body: RecipeIn) -> catalog.RecipeData:
     return catalog.RecipeData(
         title=body.title,
+        kind=body.kind,
         source_type=body.source_type,
         source_url=body.source_url,
         servings=body.servings,
@@ -111,6 +113,7 @@ def _resync_weeks(session: DbSession, recipe_id: int) -> list[int]:
 def list_recipes(
     session: DbSession,
     _user: CurrentUser,
+    kind: RecipeKind = RecipeKind.human,
     q: str | None = None,
     tag: Annotated[list[str] | None, Query()] = None,
     status_: Annotated[RecipeStatus | None, Query(alias="status")] = RecipeStatus.ready,
@@ -118,7 +121,11 @@ def list_recipes(
     sort: Annotated[str, Query(pattern="^(recent|title|least_recent_planned)$")] = "recent",
 ) -> list[RecipeSummary]:
     sub = catalog.last_planned_subquery()
-    stmt = select(Recipe, sub.c.last_planned).outerjoin(sub, sub.c.recipe_id == Recipe.id)
+    stmt = (
+        select(Recipe, sub.c.last_planned)
+        .outerjoin(sub, sub.c.recipe_id == Recipe.id)
+        .where(Recipe.kind == kind)
+    )
     if status_:
         stmt = stmt.where(Recipe.status == status_)
     if q:
@@ -227,8 +234,8 @@ async def upload_image(recipe_id: int, file: UploadFile, session: DbSession, _us
 
 
 @router.get("/api/tags")
-def list_tags(session: DbSession, _user: CurrentUser) -> list[str]:
-    return catalog.all_tags(session)
+def list_tags(session: DbSession, _user: CurrentUser, kind: RecipeKind = RecipeKind.human) -> list[str]:
+    return catalog.all_tags(session, kind=kind)
 
 
 @router.get("/api/images/{name}")

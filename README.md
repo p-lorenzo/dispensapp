@@ -12,7 +12,7 @@ API (see [Importing recipes](#importing-recipes-agents)).
 
 | Term | Meaning |
 |---|---|
-| Recipe | Catalog entry. `status=draft` means imported and awaiting human review; drafts are hidden from the catalog until approved. |
+| Recipe | Catalog entry (`kind=human` or `kind=pet`). `status=draft` means imported and awaiting human review; drafts are hidden from the catalog until approved. Pet recipes are authored per 1 day and scaled by planned days. |
 | Product | Canonical item (`name` lowercased) shared by recipe ingredients and list items. Owns the supermarket **aisle** and the **pantry staple** flag. |
 | Pantry staple | Always at home (salt, oil). Excluded from generated lists, shown under "Controlla in dispensa". Common ones are flagged automatically on creation. |
 | Week | Monday-based. The *active* week is the current one, except on Sunday when it is the next one (planning happens Sunday/Monday). |
@@ -22,10 +22,10 @@ API (see [Importing recipes](#importing-recipes-agents)).
 ### Shopping list rules
 
 - Recipe-derived rows are recomputed whenever the plan, a planned recipe or a pantry flag changes.
-  Rows are matched on `(product, base unit)` so checked state survives recomputation; a checked
-  row whose quantity grows is unchecked again.
-- Quantities are scaled by `plan servings / recipe servings` (default plan servings:
-  `DISPENSAPP_HOUSEHOLD_SERVINGS`).
+  Rows are matched on `(product, base unit, for_pets)` so pet ingredients stay separate from human
+  ones and checked state survives recomputation; a checked row whose quantity grows is unchecked again.
+- Human recipe quantities are scaled by `plan servings / recipe servings` (default plan servings:
+  `DISPENSAPP_HOUSEHOLD_SERVINGS`). Pet recipes default to 1 day and scale by planned days.
 - Units are normalised to `g` / `ml` (kg, l, cl, dl converted). Kitchen units (cucchiaio…) are
   canonicalised but never converted. Countable units (pieces, mazzetto, barattolo…) are rounded up.
 - Manual quick-add parses `2 latte`, `500 g farina`, `farina 1 kg`, `uova x6`, and merges into an
@@ -104,7 +104,7 @@ Main endpoints:
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/recipes?q=&tag=&status=&not_planned_weeks=&sort=` | Catalog search (title or ingredient). |
+| `GET` | `/api/recipes?kind=&q=&tag=&status=&not_planned_weeks=&sort=` | Catalog search (`kind`: `human` default, or `pet`). |
 | `GET` | `/api/recipes/lookup?url=` | Find a recipe by its source URL (404 if absent). |
 | `POST` / `PUT` / `DELETE` | `/api/recipes[/{id}]` | Create / replace / delete. |
 | `POST` | `/api/recipes/{id}/image` | Multipart image upload. |

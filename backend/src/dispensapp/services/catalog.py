@@ -13,6 +13,7 @@ from ..models import (
     Product,
     Recipe,
     RecipeIngredient,
+    RecipeKind,
     RecipeStatus,
     SourceType,
     WeekPlan,
@@ -35,6 +36,7 @@ DEFAULT_AISLES = [
     "Surgelati",
     "Bevande",
     "Casa e igiene",
+    "Animali",
     "Altro",
 ]
 
@@ -83,6 +85,7 @@ class IngredientData:
 @dataclass
 class RecipeData:
     title: str
+    kind: RecipeKind = RecipeKind.human
     source_type: SourceType = SourceType.manual
     source_url: str | None = None
     servings: int | None = None
@@ -101,6 +104,7 @@ def find_recipe_by_url(session: Session, url: str) -> Recipe | None:
 
 def apply_recipe(session: Session, recipe: Recipe, data: RecipeData) -> Recipe:
     """Overwrite a recipe's fields and replace its ingredient list."""
+    recipe.kind = data.kind
     recipe.title = data.title.strip()
     recipe.source_type = data.source_type
     recipe.source_url = data.source_url or None
@@ -153,9 +157,12 @@ def last_planned_subquery():
     )
 
 
-def all_tags(session: Session) -> list[str]:
+def all_tags(session: Session, kind: RecipeKind | None = None) -> list[str]:
+    stmt = select(Recipe.tags)
+    if kind is not None:
+        stmt = stmt.where(Recipe.kind == kind)
     tags: set[str] = set()
-    for recipe_tags in session.exec(select(Recipe.tags)):
+    for recipe_tags in session.exec(stmt):
         tags.update(recipe_tags)
     return sorted(tags)
 

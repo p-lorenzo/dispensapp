@@ -13,6 +13,7 @@ from ..models import (
     Product,
     Recipe,
     RecipeIngredient,
+    RecipeKind,
     RecurringItem,
     RecurringMode,
     ShoppingItem,
@@ -114,15 +115,21 @@ def _plan_rows(session: Session, week_id: int):
     return session.exec(stmt).all()
 
 
-def compute_recipe_lines(session: Session, week_id: int) -> dict[tuple[int, str | None], _Line]:
-    lines: dict[tuple[int, str | None], _Line] = {}
+def compute_recipe_lines(session: Session, week_id: int) -> dict[tuple[int, str | None, bool], _Line]:
+    lines: dict[tuple[int, str | None, bool], _Line] = {}
     for entry, recipe, ing, product in _plan_rows(session, week_id):
         if product.is_pantry_staple:
             continue
         qty, unit = to_base(ing.qty, ing.unit)
-        if qty is not None and recipe.servings:
-            qty *= entry.servings / recipe.servings
-        line = lines.setdefault((product.id, unit), _Line())
+        for_pets = recipe.kind == RecipeKind.pet
+        if qty is not None:
+            if for_pets:
+                # Pet recipes are authored per day (default base = 1 day);
+                # entry.servings represents the number of days planned for the week.
+                qty *= entry.servings / (recipe.servings or 1)
+            elif recipe.servings:
+                qty *= entry.servings / recipe.servings
+        line = lines.setdefault((product.id, unit, for_pets), _Line())
         if qty is not None:
             line.qty = (line.qty or 0) + qty
         if recipe.id not in line.recipe_ids:
@@ -133,8 +140,9 @@ def compute_recipe_lines(session: Session, week_id: int) -> dict[tuple[int, str 
 def sync_recipe_items(session: Session, week_id: int) -> None:
     """Bring recipe-sourced rows in line with the plan, keeping checked state.
 
-    Rows are matched on (product, base unit). A checked row whose quantity grows
-    is unchecked again: what was bought no longer covers the plan.
+    Rows are matched on (product, base unit, for_pets) so pet ingredients stay
+    separate from human ones. A checked row whose quantity grows is unchecked
+    again: what was bought no longer covers the plan.
     """
     lines = compute_recipe_lines(session, week_id)
     for line_key, line in lines.items():
@@ -146,7 +154,7 @@ def sync_recipe_items(session: Session, week_id: int) -> None:
     ).all()
     now = utcnow()
     for item in existing:
-        line = lines.pop((item.product_id, item.unit), None)
+        line = lines.pop((item.product_id, item.unit, item.for_pets), None)
         if line is None:
             session.delete(item)
             continue
@@ -157,7 +165,7 @@ def sync_recipe_items(session: Session, week_id: int) -> None:
         if item.qty != line.qty or item.recipe_ids != line.recipe_ids:
             item.qty, item.recipe_ids, item.updated_at = line.qty, line.recipe_ids, now
             session.add(item)
-    for (product_id, unit), line in lines.items():
+    for (product_id, unit, for_pets), line in lines.items():
         session.add(
             ShoppingItem(
                 week_plan_id=week_id,
@@ -165,6 +173,7 @@ def sync_recipe_items(session: Session, week_id: int) -> None:
                 qty=line.qty,
                 unit=unit,
                 source=ItemSource.recipe,
+                for_pets=for_pets,
                 recipe_ids=line.recipe_ids,
             )
         )
@@ -204,16 +213,22 @@ def add_recipe_to_week(
             WeekPlanRecipe.week_plan_id == week.id, WeekPlanRecipe.recipe_id == recipe.id
         )
     ).first()
+    is_pet = recipe.kind == RecipeKind.pet
     if entry is None:
+        initial_servings = (
+            servings or recipe.servings or 1
+            if is_pet
+            else household_servings(servings or household, household)
+        )
         entry = WeekPlanRecipe(
             week_plan_id=week.id,
             recipe_id=recipe.id,
-            servings=household_servings(servings or household, household),
+            servings=initial_servings,
             added_by_id=user_id,
         )
         session.add(entry)
     elif servings:
-        entry.servings = household_servings(servings, household)
+        entry.servings = servings if is_pet else household_servings(servings, household)
     session.flush()
     sync_recipe_items(session, week.id)
     return entry

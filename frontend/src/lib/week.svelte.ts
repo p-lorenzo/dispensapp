@@ -8,6 +8,7 @@ import type { Week } from './types';
 class ActiveWeek {
 	week = $state<Week | null>(null);
 	ids = $derived(new Set(this.week?.entries.map((e) => e.recipe.id) ?? []));
+	entriesById = $derived(new Map(this.week?.entries.map((e) => [e.recipe.id, e]) ?? []));
 
 	async load() {
 		this.week = await api.get<Week>('/api/weeks/active');
@@ -19,6 +20,12 @@ class ActiveWeek {
 		this.week = this.ids.has(recipeId)
 			? await api.del<Week>(`/api/weeks/${week.id}/recipes/${recipeId}`)
 			: await api.post<Week>(`/api/weeks/${week.id}/recipes`, { recipe_id: recipeId });
+	}
+
+	async setServings(recipeId: number, servings: number) {
+		if (servings < 1) return;
+		const week = this.week ?? (await this.load());
+		this.week = await api.patch<Week>(`/api/weeks/${week.id}/recipes/${recipeId}`, { servings });
 	}
 }
 

@@ -4,18 +4,20 @@
 	import type { RecipeSummary } from '#lib/types.ts';
 
 	let { recipe, action }: { recipe: RecipeSummary; action?: Snippet } = $props();
+
+	const href = $derived(recipe.kind === 'pet' ? `/pets/${recipe.id}` : `/ricette/${recipe.id}`);
 </script>
 
 <article class="card">
-	<a href="/ricette/{recipe.id}" class="cover">
+	<a {href} class="cover">
 		{#if recipe.image_url}
 			<img src={recipe.image_url} alt="" loading="lazy" />
 		{:else}
-			<div class="ph" aria-hidden="true">🍲</div>
+			<div class="ph" aria-hidden="true">{recipe.kind === 'pet' ? '🐾' : '🍲'}</div>
 		{/if}
 	</a>
 	<div class="body">
-		<a href="/ricette/{recipe.id}" class="title">{recipe.title}</a>
+		<a {href} class="title">{recipe.title}</a>
 		<p class="muted small meta">
 			{#if recipe.prep_minutes}{recipe.prep_minutes}′ ·{/if}
 			{weeksAgo(recipe.last_planned)}

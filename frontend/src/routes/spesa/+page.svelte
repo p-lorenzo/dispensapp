@@ -193,7 +193,10 @@
 							<button class="tick" onclick={() => toggle(item)} aria-pressed={item.checked} aria-label="{item.checked ? 'Togli spunta' : 'Spunta'} {item.label}">
 								<span class="box" aria-hidden="true">{item.checked ? '✓' : ''}</span>
 								<span class="text">
-									<span class="label">{item.label}</span>
+									<span class="label">
+										{item.label}
+										{#if item.for_pets}<span class="pet-badge">🐾 Pets</span>{/if}
+									</span>
 									{#if recipesHint(item)}<span class="hint">{recipesHint(item)}</span>{/if}
 								</span>
 								<span class="qty">{item.display_qty}</span>
@@ -219,7 +222,10 @@
 			<summary>Controlla in dispensa ({data.pantry_check.length})</summary>
 			<ul>
 				{#each data.pantry_check as p (p.product_id)}
-					<li>{p.label} <span class="muted small">— {p.recipes.map((r) => r.title).join(', ')}</span></li>
+					<li>
+						{p.label}
+						<span class="muted small">— {p.recipes.map((r) => (r.kind === 'pet' ? '🐾 ' : '') + r.title).join(', ')}</span>
+					</li>
 				{/each}
 			</ul>
 		</details>
@@ -320,6 +326,18 @@
 	}
 	.label {
 		font-weight: 500;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+	}
+	.pet-badge {
+		font-size: 0.72rem;
+		font-weight: 600;
+		padding: 0.08rem 0.45rem;
+		border-radius: 999px;
+		background: var(--surface-2);
+		color: var(--muted);
 	}
 	.hint {
 		font-size: 0.78rem;

@@ -1,6 +1,7 @@
 // Mirrors backend/src/dispensapp/api/schemas.py.
 
 export type SourceType = 'tiktok' | 'instagram' | 'web' | 'manual';
+export type RecipeKind = 'human' | 'pet';
 export type RecipeStatus = 'draft' | 'ready';
 export type ItemSource = 'recipe' | 'recurring' | 'manual';
 export type RecurringMode = 'auto' | 'suggest';
@@ -22,6 +23,7 @@ export interface Product {
 
 export interface RecipeSummary {
 	id: number;
+	kind: RecipeKind;
 	title: string;
 	source_type: SourceType;
 	source_url: string | null;
@@ -64,6 +66,7 @@ export interface IngredientInput {
 
 export interface RecipeInput {
 	title: string;
+	kind?: RecipeKind;
 	source_type: SourceType;
 	source_url: string | null;
 	servings: number | null;
@@ -103,6 +106,7 @@ export interface WeekBrief {
 export interface RecipeRef {
 	id: number;
 	title: string;
+	kind: RecipeKind;
 }
 
 export interface ShoppingItem {
@@ -114,6 +118,7 @@ export interface ShoppingItem {
 	unit: string | null;
 	display_qty: string;
 	source: ItemSource;
+	for_pets: boolean;
 	recipes: RecipeRef[];
 	checked: boolean;
 	checked_by: string | null;

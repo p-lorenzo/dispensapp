@@ -14,6 +14,7 @@
 	const tabs = [
 		{ href: '/', label: 'Settimana', icon: '🗓️' },
 		{ href: '/ricette', label: 'Ricette', icon: '📖' },
+		{ href: '/pets', label: 'Pets', icon: '🐾' },
 		{ href: '/spesa', label: 'Spesa', icon: '🛒' },
 		{ href: '/altro', label: 'Altro', icon: '⚙️' }
 	];
@@ -65,7 +66,7 @@
 		height: calc(var(--nav-h) + env(safe-area-inset-bottom));
 		padding-bottom: env(safe-area-inset-bottom);
 		display: grid;
-		grid-template-columns: repeat(4, 1fr);
+		grid-template-columns: repeat(5, 1fr);
 		background: var(--surface);
 		border-top: 1px solid var(--line);
 		z-index: 10;

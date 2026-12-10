@@ -12,6 +12,7 @@ from ..models import (
     ItemSource,
     Product,
     Recipe,
+    RecipeKind,
     RecurringItem,
     RecurringMode,
     ShoppingItem,
@@ -156,11 +157,15 @@ def update_week_entry(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "recipe not in this week")
     if body.cooked is not None:
         entry.cooked = body.cooked
-    servings = (
-        planning.household_servings(body.servings, get_settings().household_servings)
-        if body.servings is not None
-        else None
-    )
+    recipe = session.get(Recipe, recipe_id)
+    if body.servings is not None:
+        servings = (
+            body.servings
+            if recipe and recipe.kind == RecipeKind.pet
+            else planning.household_servings(body.servings, get_settings().household_servings)
+        )
+    else:
+        servings = None
     if servings is not None and servings != entry.servings:
         entry.servings = servings
         session.flush()
@@ -184,7 +189,10 @@ def remove_from_week(week_id: int, recipe_id: int, session: DbSession, _user: Cu
 
 
 def _item_out(
-    item: ShoppingItem, product: Product, titles: dict[int, str], names: dict[int, str]
+    item: ShoppingItem,
+    product: Product,
+    recipe_meta: dict[int, tuple[str, RecipeKind]],
+    names: dict[int, str],
 ) -> ShoppingItemOut:
     return ShoppingItemOut(
         id=item.id,
@@ -195,26 +203,32 @@ def _item_out(
         unit=item.unit,
         display_qty=format_qty(item.qty, item.unit),
         source=item.source,
-        recipes=[RecipeRef(id=rid, title=titles[rid]) for rid in item.recipe_ids if rid in titles],
+        for_pets=item.for_pets,
+        recipes=[
+            RecipeRef(id=rid, title=recipe_meta[rid][0], kind=recipe_meta[rid][1])
+            for rid in item.recipe_ids
+            if rid in recipe_meta
+        ],
         checked=item.checked,
         checked_by=names.get(item.checked_by_id),
         updated_at=item.updated_at,
     )
 
 
-def _titles(session: DbSession) -> dict[int, str]:
-    return dict(session.exec(select(Recipe.id, Recipe.title)).all())
+def _recipe_meta(session: DbSession) -> dict[int, tuple[str, RecipeKind]]:
+    rows = session.exec(select(Recipe.id, Recipe.title, Recipe.kind)).all()
+    return {rid: (title, kind) for rid, title, kind in rows}
 
 
 def shopping_out(session: DbSession, week: WeekPlan) -> ShoppingOut:
-    titles, names = _titles(session), _user_names(session)
+    recipe_meta, names = _recipe_meta(session), _user_names(session)
     grouped = planning.items_by_aisle(session, week.id)
     sections = [
         ShoppingSection(
             aisle=aisle or UNASSIGNED_AISLE,
             items=sorted(
-                (_item_out(i, p, titles, names) for i, p in grouped[aisle]),
-                key=lambda it: (it.checked, it.label.lower()),
+                (_item_out(i, p, recipe_meta, names) for i, p in grouped[aisle]),
+                key=lambda it: (it.checked, it.label.lower(), it.for_pets),
             ),
         )
         for aisle in sorted(grouped, key=catalog.aisle_sort_key)
@@ -236,7 +250,11 @@ def shopping_out(session: DbSession, week: WeekPlan) -> ShoppingOut:
             PantryCheckOut(
                 product_id=prod.id,
                 label=prod.label,
-                recipes=[RecipeRef(id=r, title=titles[r]) for r in rids if r in titles],
+                recipes=[
+                    RecipeRef(id=r, title=recipe_meta[r][0], kind=recipe_meta[r][1])
+                    for r in rids
+                    if r in recipe_meta
+                ],
             )
             for prod, rids in planning.pantry_check(session, week.id)
         ],
@@ -261,7 +279,7 @@ def add_item(week_id: int, body: ItemIn, session: DbSession, _user: CurrentUser)
     session.commit()
     broker.publish("week", week_id=week.id)
     product = session.get(Product, item.product_id)
-    return _item_out(item, product, _titles(session), _user_names(session))
+    return _item_out(item, product, _recipe_meta(session), _user_names(session))
 
 
 @router.post("/weeks/{week_id}/shopping/suggestions/{recurring_id}", status_code=status.HTTP_201_CREATED)
@@ -278,7 +296,7 @@ def accept_suggestion(
     )
     session.commit()
     broker.publish("week", week_id=week.id)
-    return _item_out(item, product, _titles(session), _user_names(session))
+    return _item_out(item, product, _recipe_meta(session), _user_names(session))
 
 
 @router.patch("/shopping/items/{item_id}")
@@ -303,7 +321,7 @@ def update_item(item_id: int, body: ItemPatch, session: DbSession, user: Current
     session.commit()
     broker.publish("week", week_id=item.week_plan_id)
     product = session.get(Product, item.product_id)
-    return _item_out(item, product, _titles(session), _user_names(session))
+    return _item_out(item, product, _recipe_meta(session), _user_names(session))
 
 
 @router.delete("/shopping/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)

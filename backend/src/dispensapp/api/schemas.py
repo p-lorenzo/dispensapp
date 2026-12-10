@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
-from ..models import ItemSource, RecipeStatus, RecurringMode, SourceType
+from ..models import ItemSource, RecipeKind, RecipeStatus, RecurringMode, SourceType
 
 
 class LoginIn(BaseModel):
@@ -48,6 +48,7 @@ class IngredientIn(BaseModel):
 
 class RecipeIn(BaseModel):
     title: str = Field(min_length=1)
+    kind: RecipeKind = RecipeKind.human
     source_type: SourceType = SourceType.manual
     source_url: str | None = None
     servings: int | None = Field(default=None, ge=1)
@@ -77,6 +78,7 @@ class IngredientOut(BaseModel):
 
 class RecipeSummary(BaseModel):
     id: int
+    kind: RecipeKind
     title: str
     source_type: SourceType
     source_url: str | None
@@ -133,6 +135,7 @@ class WeekBrief(BaseModel):
 class RecipeRef(BaseModel):
     id: int
     title: str
+    kind: RecipeKind = RecipeKind.human
 
 
 class ShoppingItemOut(BaseModel):
@@ -144,6 +147,7 @@ class ShoppingItemOut(BaseModel):
     unit: str | None
     display_qty: str
     source: ItemSource
+    for_pets: bool
     recipes: list[RecipeRef]
     checked: bool
     checked_by: str | None

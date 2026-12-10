@@ -231,3 +231,124 @@ def test_side_dish_flag_round_trips_and_shows_in_week(client, week):
     }
     # Side dishes still feed the shopping list.
     assert ("patate", "g") in items(client, week["id"])
+
+
+def test_pet_catalog_and_tags_are_separate_from_human(client):
+    make_recipe(client, "Pasta", [("pasta", 200, "g")], tags=["veloce"])
+    make_recipe(client, "Pollo e riso cani", [("pollo", 250, "g")], servings=1, kind="pet", tags=["pollo"])
+
+    human = client.get("/api/recipes").json()
+    pets = client.get("/api/recipes", params={"kind": "pet"}).json()
+    assert [r["title"] for r in human] == ["Pasta"]
+    assert [r["title"] for r in pets] == ["Pollo e riso cani"]
+    assert pets[0]["kind"] == "pet"
+
+    assert client.get("/api/tags").json() == ["veloce"]
+    assert client.get("/api/tags", params={"kind": "pet"}).json() == ["pollo"]
+
+
+def test_pet_recipes_scale_by_days_and_stay_separate_in_shopping_list(client, week):
+    human = make_recipe(client, "Pollo al forno", [("pollo", 400, "g"), ("carote", 200, "g")], servings=2)
+    pet_a = make_recipe(
+        client,
+        "Pollo e carote cani",
+        [("pollo", 250, "g"), ("carote", 80, "g")],
+        servings=1,
+        kind="pet",
+    )
+    pet_b = make_recipe(
+        client,
+        "Tacchino e carote cani",
+        [("tacchino", 200, "g"), ("carote", 50, "g")],
+        servings=None,
+        kind="pet",
+    )
+
+    # Adding a pet recipe defaults to 1 day (not rounded to household_servings=2).
+    w = client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": pet_a["id"]}).json()
+    assert w["entries"][0]["servings"] == 1
+
+    # Select 4 days of pet_a and 3 days of pet_b, plus human recipe.
+    client.patch(f"/api/weeks/{week['id']}/recipes/{pet_a['id']}", json={"servings": 4})
+    client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": pet_b["id"], "servings": 3})
+    client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": human["id"]})
+
+    data = client.get(f"/api/weeks/{week['id']}/shopping").json()
+    by_key = {(i["label"].lower(), i["unit"], i["for_pets"]): i for s in data["sections"] for i in s["items"]}
+
+    # Human and pet rows stay separate even for the exact same product.
+    assert by_key[("pollo", "g", False)]["qty"] == 400
+    assert by_key[("pollo", "g", True)]["qty"] == 1000
+    assert by_key[("pollo", "g", True)]["display_qty"] == "1 kg"
+    assert by_key[("carote", "g", False)]["qty"] == 200
+    # Two pet recipes sharing an ingredient DO aggregate within the pet row: 4*80 + 3*50 = 470 g.
+    assert by_key[("carote", "g", True)]["qty"] == 470
+    assert {r["title"] for r in by_key[("carote", "g", True)]["recipes"]} == {
+        "Pollo e carote cani",
+        "Tacchino e carote cani",
+    }
+    assert all(r["kind"] == "pet" for r in by_key[("carote", "g", True)]["recipes"])
+    assert by_key[("tacchino", "g", True)]["qty"] == 600
+
+    # Checked state is independent: increasing pet days (to odd 5) only unchecks the pet row.
+    client.patch(f"/api/shopping/items/{by_key[('pollo', 'g', False)]['id']}", json={"checked": True})
+    client.patch(f"/api/shopping/items/{by_key[('pollo', 'g', True)]['id']}", json={"checked": True})
+    client.patch(f"/api/weeks/{week['id']}/recipes/{pet_a['id']}", json={"servings": 5})
+
+    data2 = client.get(f"/api/weeks/{week['id']}/shopping").json()
+    by_key2 = {
+        (i["label"].lower(), i["unit"], i["for_pets"]): i for s in data2["sections"] for i in s["items"]
+    }
+    assert by_key2[("pollo", "g", False)]["checked"] is True
+    assert by_key2[("pollo", "g", True)]["checked"] is False
+    assert by_key2[("pollo", "g", True)]["qty"] == 1250
+
+
+def test_migration_0003_backfills_existing_rows(tmp_path, monkeypatch):
+    from alembic import command
+    from sqlalchemy import text
+
+    from dispensapp import config, db
+
+    monkeypatch.setenv("DISPENSAPP_DATA_DIR", str(tmp_path))
+    config.get_settings.cache_clear()
+    db.get_engine.cache_clear()
+    try:
+        cfg = db.alembic_config()
+        command.upgrade(cfg, "0002")
+        with db.get_engine().begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO product (name, label, is_pantry_staple, created_at) "
+                    "VALUES ('riso', 'Riso', 0, '2026-12-06 10:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO recipe "
+                    "(title, source_type, steps_md, notes, tags, status, is_side, created_at, updated_at) "
+                    "VALUES ('Risotto', 'manual', '', '', '[]', 'ready', 0, "
+                    "'2026-12-06 10:00:00', '2026-12-06 10:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO weekplan (week_start, created_at) "
+                    "VALUES ('2026-12-07', '2026-12-06 10:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO shoppingitem "
+                    "(week_plan_id, product_id, source, recipe_ids, checked, updated_at, created_at) "
+                    "VALUES (1, 1, 'recipe', '[1]', 0, '2026-12-06 10:00:00', '2026-12-06 10:00:00')"
+                )
+            )
+        command.upgrade(cfg, "head")
+        with db.get_engine().connect() as conn:
+            assert conn.execute(text("SELECT kind FROM recipe WHERE id = 1")).scalar_one() == "human"
+            assert conn.execute(text("SELECT for_pets FROM shoppingitem WHERE id = 1")).scalar_one() == 0
+    finally:
+        db.get_engine().dispose()
+        config.get_settings.cache_clear()
+        db.get_engine.cache_clear()

@@ -75,7 +75,7 @@
 		<div class="spread small">
 			<span class="muted">
 				{recipes.length} ricett{recipes.length === 1 ? 'a' : 'e'}
-				{#if activeWeek.week}· {activeWeek.week.entries.length} in settimana{/if}
+				{#if activeWeek.week}· {activeWeek.week.entries.filter((e) => e.recipe.kind !== 'pet').length} in settimana{/if}
 			</span>
 			<select bind:value={sort} aria-label="Ordina" class="sort">
 				<option value="recent">Più recenti</option>

@@ -29,6 +29,11 @@ class RecipeStatus(StrEnum):
     ready = "ready"
 
 
+class RecipeKind(StrEnum):
+    human = "human"
+    pet = "pet"
+
+
 class ItemSource(StrEnum):
     recipe = "recipe"
     recurring = "recurring"
@@ -72,6 +77,7 @@ class Product(SQLModel, table=True):
 
 class Recipe(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
+    kind: RecipeKind = Field(default=RecipeKind.human, index=True)
     title: str
     source_type: SourceType = SourceType.manual
     source_url: str | None = Field(default=None, unique=True)
@@ -135,6 +141,8 @@ class ShoppingItem(SQLModel, table=True):
     qty: float | None = None
     unit: str | None = None
     source: ItemSource
+    # Separates pet-recipe rows from human-recipe rows even for the same product.
+    for_pets: bool = False
     recipe_ids: list[int] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     checked: bool = False
     checked_by_id: int | None = Field(default=None, foreign_key="user.id")

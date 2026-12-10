@@ -1,14 +1,16 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api } from '#lib/api.ts';
-	import type { IngredientInput, Product, Recipe, RecipeInput, SourceType } from '#lib/types.ts';
+	import type { IngredientInput, Product, Recipe, RecipeInput, RecipeKind, SourceType } from '#lib/types.ts';
 
 	let {
 		initial = null,
+		kind = undefined,
 		saving = false,
 		onsave
 	}: {
 		initial?: Recipe | null;
+		kind?: RecipeKind;
 		saving?: boolean;
 		onsave: (data: RecipeInput, image: File | null) => void;
 	} = $props();
@@ -25,9 +27,11 @@
 
 	// Snapshot of the recipe being edited; the form owns its state from here on.
 	const start = untrack(() => initial);
+	const recipeKind: RecipeKind = untrack(() => initial?.kind ?? kind ?? 'human');
+	const isPet = recipeKind === 'pet';
 	let title = $state(start?.title ?? '');
 	let sourceUrl = $state(start?.source_url ?? '');
-	let servings = $state<number | null>(start?.servings ?? 2);
+	let servings = $state<number | null>(start?.servings ?? (isPet ? 1 : 2));
 	let prep = $state<number | null>(start?.prep_minutes ?? null);
 	let tags = $state(start?.tags.join(', ') ?? '');
 	let steps = $state(start?.steps_md ?? '');
@@ -56,9 +60,10 @@
 		e.preventDefault();
 		const data: RecipeInput = {
 			title: title.trim(),
+			kind: recipeKind,
 			source_type: guessSource(sourceUrl.trim()),
 			source_url: sourceUrl.trim() || null,
-			servings: servings || null,
+			servings: isPet ? servings || 1 : servings || null,
 			prep_minutes: prep || null,
 			steps_md: steps,
 			notes,
@@ -68,7 +73,7 @@
 				.filter(Boolean),
 			// Saving from the form is the human review: drafts become catalog recipes.
 			status: 'ready',
-			is_side: isSide,
+			is_side: isPet ? false : isSide,
 			ingredients: rows
 				.filter((r) => r.name.trim())
 				.map(({ name, qty, unit, note }) => ({
@@ -93,30 +98,49 @@
 		<input type="url" bind:value={sourceUrl} placeholder="https://…" inputmode="url" />
 	</label>
 
-	<div class="grid3">
-		<label class="field">
-			<span>Porzioni</span>
-			<input type="number" min="1" bind:value={servings} inputmode="numeric" />
-		</label>
-		<label class="field">
-			<span>Minuti</span>
-			<input type="number" min="0" bind:value={prep} inputmode="numeric" />
-		</label>
-		<label class="field">
-			<span>Foto</span>
-			<input type="file" accept="image/*" onchange={(e) => (image = e.currentTarget.files?.[0] ?? null)} />
-		</label>
-	</div>
+	{#if isPet}
+		<p class="banner small" style="margin:0">
+			Inserisci gli ingredienti per <strong>1 giorno</strong>: nella pianificazione potrai scegliere per quanti giorni
+			prepararla.
+		</p>
+		<div class="grid2">
+			<label class="field">
+				<span>Minuti</span>
+				<input type="number" min="0" bind:value={prep} inputmode="numeric" />
+			</label>
+			<label class="field">
+				<span>Foto</span>
+				<input type="file" accept="image/*" onchange={(e) => (image = e.currentTarget.files?.[0] ?? null)} />
+			</label>
+		</div>
+	{:else}
+		<div class="grid3">
+			<label class="field">
+				<span>Porzioni</span>
+				<input type="number" min="1" bind:value={servings} inputmode="numeric" />
+			</label>
+			<label class="field">
+				<span>Minuti</span>
+				<input type="number" min="0" bind:value={prep} inputmode="numeric" />
+			</label>
+			<label class="field">
+				<span>Foto</span>
+				<input type="file" accept="image/*" onchange={(e) => (image = e.currentTarget.files?.[0] ?? null)} />
+			</label>
+		</div>
+	{/if}
 
 	<label class="field">
 		<span>Tag (separati da virgola)</span>
-		<input bind:value={tags} placeholder="veloce, legumi, forno" />
+		<input bind:value={tags} placeholder={isPet ? 'pollo, riso, estiva' : 'veloce, legumi, forno'} />
 	</label>
 
-	<label class="row side">
-		<input type="checkbox" bind:checked={isSide} />
-		<span>Contorno <span class="muted small">(in settimana va tra i contorni e non conta come pasto)</span></span>
-	</label>
+	{#if !isPet}
+		<label class="row side">
+			<input type="checkbox" bind:checked={isSide} />
+			<span>Contorno <span class="muted small">(in settimana va tra i contorni e non conta come pasto)</span></span>
+		</label>
+	{/if}
 
 	<fieldset>
 		<legend>Ingredienti</legend>
@@ -151,6 +175,11 @@
 <style>
 	.side input {
 		width: auto;
+	}
+	.grid2 {
+		display: grid;
+		grid-template-columns: 1fr 2fr;
+		gap: 0.5rem;
 	}
 	.grid3 {
 		display: grid;
