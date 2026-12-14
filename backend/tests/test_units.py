@@ -1,6 +1,6 @@
 import pytest
 
-from dispensapp.units import format_qty, parse_quick_add, to_base
+from dispensapp.units import format_amounts, format_qty, italian_name_variants, parse_quick_add, to_base
 
 
 @pytest.mark.parametrize(
@@ -35,6 +35,8 @@ def test_parse_quick_add(text, expected):
         (None, "q.b.", (None, None)),
         (1, "manciata", (1, "manciata")),
         (4, None, (4, None)),
+        (2, "pz", (2, None)),
+        (3, "pezzi", (3, None)),
     ],
 )
 def test_to_base(qty, unit, expected):
@@ -47,3 +49,21 @@ def test_format_qty():
     assert format_qty(2, None) == "2"
     assert format_qty(None, None) == ""
     assert format_qty(1 / 3, "cucchiaio") == "0,33 cucchiaio"
+
+
+def test_format_amounts():
+    assert format_amounts([{"qty": 4, "unit": None}, {"qty": 30, "unit": "g"}], 4, None) == "4 + 30 g"
+    assert (
+        format_amounts([{"qty": 500, "unit": "g"}, {"qty": None, "unit": None}], 500, "g")
+        == "500 g + q.b."
+    )
+    assert format_amounts([{"qty": None, "unit": None}], None, None) == ""
+    assert format_amounts([], 250, "g") == "250 g"
+
+
+def test_italian_name_variants():
+    assert "cipolla" in italian_name_variants("cipolle")
+    assert "cipolle" in italian_name_variants("cipolla")
+    assert "cipolla rossa" in italian_name_variants("cipolle rosse")
+    assert "scalogno" in italian_name_variants("scalogni")
+    assert "uovo" in italian_name_variants("uova")

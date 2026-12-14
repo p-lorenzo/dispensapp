@@ -38,6 +38,10 @@ class ProductPatch(BaseModel):
     is_pantry_staple: bool | None = None
 
 
+class ProductMergeIn(BaseModel):
+    target_id: int
+
+
 class IngredientIn(BaseModel):
     name: str = Field(min_length=1, description="Product name, e.g. 'ceci'")
     qty: float | None = Field(default=None, ge=0)

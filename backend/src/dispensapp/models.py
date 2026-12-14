@@ -150,6 +150,10 @@ class ShoppingItem(SQLModel, table=True):
     product_id: int = Field(foreign_key="product.id", index=True)
     qty: float | None = None
     unit: str | None = None
+    # Incompatible unit buckets for one product (e.g. [{"qty": 4, "unit": None}, {"qty": 30, "unit": "g"}]).
+    amounts: list[dict[str, float | str | None]] = Field(
+        default_factory=list, sa_column=Column(JSON, nullable=False)
+    )
     source: ItemSource
     # Separates pet-recipe rows from human-recipe rows even for the same product.
     for_pets: bool = False

@@ -73,10 +73,31 @@ def _seed_week(session: Session, week: WeekPlan) -> None:
 # --- recipe-derived items ------------------------------------------------------
 
 
+def _unit_sort_key(unit: str | None) -> tuple[int, str]:
+    if unit is None:
+        return (0, "")
+    if unit == "g":
+        return (1, unit)
+    if unit == "ml":
+        return (2, unit)
+    return (3, unit)
+
+
 @dataclass
-class _Line:
-    qty: float | None = None
+class _ProductLine:
+    # unit (None for bare piece counts) -> summed positive quantity
+    units: dict[str | None, float] = field(default_factory=dict)
+    has_unquantified: bool = False
     recipe_ids: list[int] = field(default_factory=list)
+
+    def to_amounts(self) -> list[dict[str, float | str | None]]:
+        out: list[dict[str, float | str | None]] = [
+            {"qty": round_for_shopping(self.units[u], u), "unit": u}
+            for u in sorted(self.units, key=_unit_sort_key)
+        ]
+        if self.has_unquantified:
+            out.append({"qty": None, "unit": None})
+        return out
 
 
 def _plan_rows(session: Session, week_id: int):
@@ -91,8 +112,8 @@ def _plan_rows(session: Session, week_id: int):
     return session.exec(stmt).all()
 
 
-def compute_recipe_lines(session: Session, week_id: int) -> dict[tuple[int, str | None, bool], _Line]:
-    lines: dict[tuple[int, str | None, bool], _Line] = {}
+def compute_recipe_lines(session: Session, week_id: int) -> dict[tuple[int, bool], _ProductLine]:
+    lines: dict[tuple[int, bool], _ProductLine] = {}
     for entry, recipe, ing, product in _plan_rows(session, week_id):
         if product.is_pantry_staple:
             continue
@@ -105,55 +126,187 @@ def compute_recipe_lines(session: Session, week_id: int) -> dict[tuple[int, str 
                 qty *= entry.servings / (recipe.servings or 1)
             elif recipe.servings:
                 qty *= entry.servings / recipe.servings
-        line = lines.setdefault((product.id, unit, for_pets), _Line())
+        line = lines.setdefault((product.id, for_pets), _ProductLine())
         if qty is not None:
-            line.qty = (line.qty or 0) + qty
+            line.units[unit] = line.units.get(unit, 0.0) + qty
+        elif unit is not None:
+            line.units.setdefault(unit, 0.0)
+        else:
+            line.has_unquantified = True
         if recipe.id not in line.recipe_ids:
             line.recipe_ids.append(recipe.id)
     return lines
 
 
+def _existing_amounts(item: ShoppingItem) -> list[dict[str, float | str | None]]:
+    if item.amounts:
+        return list(item.amounts)
+    return [{"qty": item.qty, "unit": item.unit}]
+
+
+def _amounts_grew(
+    old_amounts: list[dict[str, float | str | None]],
+    new_amounts: list[dict[str, float | str | None]],
+) -> bool:
+    old_qty: dict[str | None, float] = {}
+    old_unquantified = False
+    for a in old_amounts:
+        q, u = a.get("qty"), a.get("unit")
+        if q is None and u is None:
+            old_unquantified = True
+        else:
+            old_qty[u] = old_qty.get(u, 0.0) + float(q or 0.0)
+    for a in new_amounts:
+        q, u = a.get("qty"), a.get("unit")
+        if q is None and u is None:
+            if not old_unquantified:
+                return True
+        else:
+            if u not in old_qty or float(q or 0.0) > old_qty[u] + 1e-9:
+                return True
+    return False
+
+
 def sync_recipe_items(session: Session, week_id: int) -> None:
     """Bring recipe-sourced rows in line with the plan, keeping checked state.
 
-    Rows are matched on (product, base unit, for_pets) so pet ingredients stay
-    separate from human ones. A checked row whose quantity grows is unchecked
-    again: what was bought no longer covers the plan.
+    Rows are matched on (product, for_pets) so each product has one checkbox on
+    the shopping list (combining incompatible units like '4 + 30 g'), while pet
+    ingredients stay separate from human ones. A checked row whose quantity grows
+    is unchecked again: what was bought no longer covers the plan.
     """
     lines = compute_recipe_lines(session, week_id)
-    for line_key, line in lines.items():
-        line.qty = round_for_shopping(line.qty, line_key[1])
     existing = session.exec(
-        select(ShoppingItem).where(
-            ShoppingItem.week_plan_id == week_id, ShoppingItem.source == ItemSource.recipe
-        )
+        select(ShoppingItem)
+        .where(ShoppingItem.week_plan_id == week_id, ShoppingItem.source == ItemSource.recipe)
+        .order_by(col(ShoppingItem.id))
     ).all()
-    now = utcnow()
+    grouped_existing: dict[tuple[int, bool], list[ShoppingItem]] = defaultdict(list)
     for item in existing:
-        line = lines.pop((item.product_id, item.unit, item.for_pets), None)
+        grouped_existing[(item.product_id, item.for_pets)].append(item)
+
+    now = utcnow()
+    for key, group in grouped_existing.items():
+        line = lines.pop(key, None)
         if line is None:
-            session.delete(item)
+            for item in group:
+                session.delete(item)
             continue
-        grew = (line.qty or 0) > (item.qty or 0) + 1e-9
-        if item.checked and grew:
-            item.checked = False
-            item.checked_by_id = None
-        if item.qty != line.qty or item.recipe_ids != line.recipe_ids:
-            item.qty, item.recipe_ids, item.updated_at = line.qty, line.recipe_ids, now
-            session.add(item)
-    for (product_id, unit, for_pets), line in lines.items():
+        # Consolidate any legacy split-unit rows into the first survivor row.
+        survivor, extras = group[0], group[1:]
+        old_amounts = [a for it in group for a in _existing_amounts(it)]
+        was_checked = all(it.checked for it in group)
+        for extra in extras:
+            session.delete(extra)
+
+        new_amounts = line.to_amounts()
+        primary_qty = new_amounts[0]["qty"] if new_amounts else None
+        primary_unit = new_amounts[0]["unit"] if new_amounts else None
+        grew = _amounts_grew(old_amounts, new_amounts)
+        if was_checked and grew:
+            survivor.checked = False
+            survivor.checked_by_id = None
+        else:
+            survivor.checked = was_checked
+        if (
+            survivor.qty != primary_qty
+            or survivor.unit != primary_unit
+            or survivor.amounts != new_amounts
+            or survivor.recipe_ids != line.recipe_ids
+            or extras
+        ):
+            survivor.qty = primary_qty
+            survivor.unit = primary_unit
+            survivor.amounts = new_amounts
+            survivor.recipe_ids = line.recipe_ids
+            survivor.updated_at = now
+            session.add(survivor)
+
+    for (product_id, for_pets), line in lines.items():
+        new_amounts = line.to_amounts()
+        primary_qty = new_amounts[0]["qty"] if new_amounts else None
+        primary_unit = new_amounts[0]["unit"] if new_amounts else None
         session.add(
             ShoppingItem(
                 week_plan_id=week_id,
                 product_id=product_id,
-                qty=line.qty,
-                unit=unit,
+                qty=primary_qty,
+                unit=primary_unit,
+                amounts=new_amounts,
                 source=ItemSource.recipe,
                 for_pets=for_pets,
                 recipe_ids=line.recipe_ids,
             )
         )
     session.flush()
+
+
+def merge_products(session: Session, source_id: int, target_id: int) -> tuple[Product, list[int]]:
+    """Merge source product into target product across recipes, recurring items and lists."""
+    if source_id == target_id:
+        raise ValueError("cannot merge a product into itself")
+    source = session.get(Product, source_id)
+    target = session.get(Product, target_id)
+    if source is None or target is None:
+        raise ValueError("product not found")
+
+    if not target.aisle and source.aisle:
+        target.aisle = source.aisle
+        session.add(target)
+
+    # Repoint recipe ingredients.
+    for ing in session.exec(select(RecipeIngredient).where(RecipeIngredient.product_id == source_id)).all():
+        ing.product_id = target_id
+        session.add(ing)
+
+    # Repoint or deduplicate recurring item.
+    src_rec = session.exec(select(RecurringItem).where(RecurringItem.product_id == source_id)).first()
+    if src_rec is not None:
+        tgt_rec = session.exec(select(RecurringItem).where(RecurringItem.product_id == target_id)).first()
+        if tgt_rec is None:
+            src_rec.product_id = target_id
+            session.add(src_rec)
+        else:
+            session.delete(src_rec)
+
+    # Repoint shopping items and collect affected weeks to re-sync recipe aggregations.
+    affected_weeks: set[int] = set(
+        session.exec(
+            select(WeekPlanRecipe.week_plan_id)
+            .join(RecipeIngredient, col(RecipeIngredient.recipe_id) == WeekPlanRecipe.recipe_id)
+            .where(col(RecipeIngredient.product_id).in_([source_id, target_id]))
+        ).all()
+    )
+    for item in session.exec(select(ShoppingItem).where(ShoppingItem.product_id == source_id)).all():
+        affected_weeks.add(item.week_plan_id)
+        if item.source != ItemSource.recipe and not item.checked:
+            existing_manual = session.exec(
+                select(ShoppingItem).where(
+                    ShoppingItem.week_plan_id == item.week_plan_id,
+                    ShoppingItem.product_id == target_id,
+                    ShoppingItem.unit == item.unit
+                    if item.unit is not None
+                    else col(ShoppingItem.unit).is_(None),
+                    ShoppingItem.source != ItemSource.recipe,
+                    col(ShoppingItem.checked).is_(False),
+                )
+            ).first()
+            if existing_manual is not None:
+                existing_manual.qty = (existing_manual.qty or 1) + (item.qty or 1)
+                existing_manual.updated_at = utcnow()
+                session.add(existing_manual)
+                session.delete(item)
+                continue
+        item.product_id = target_id
+        session.add(item)
+
+    session.flush()
+    session.delete(source)
+    session.flush()
+
+    for week_id in sorted(affected_weeks):
+        sync_recipe_items(session, week_id)
+    return target, sorted(affected_weeks)
 
 
 def pantry_check(session: Session, week_id: int) -> list[tuple[Product, list[int]]]:

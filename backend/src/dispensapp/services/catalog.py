@@ -20,7 +20,7 @@ from ..models import (
     WeekPlanRecipe,
     utcnow,
 )
-from ..units import DEFAULT_PANTRY, normalize_name
+from ..units import DEFAULT_PANTRY, italian_name_variants, normalize_name
 
 # Display order of supermarket aisles; unknown aisles sort after these.
 DEFAULT_AISLES = [
@@ -57,6 +57,13 @@ def get_or_create_product(session: Session, name: str, aisle: str | None = None)
     if not key:
         raise ValueError("empty product name")
     product = session.exec(select(Product).where(Product.name == key)).first()
+    if product is None:
+        # Avoid creating singular/plural duplicates (e.g. "cipolle" when "cipolla" exists).
+        variants = [v for v in italian_name_variants(key) if v != key]
+        if variants:
+            product = session.exec(
+                select(Product).where(col(Product.name).in_(variants)).order_by(col(Product.id))
+            ).first()
     if product is None:
         product = Product(
             name=key,

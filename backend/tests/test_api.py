@@ -579,3 +579,63 @@ def test_dinder_requires_at_least_two_users(app):
         assert done["lunch"]["my_completed"] is True
         assert done["lunch"]["results_ready"] is False
         assert done["lunch"]["matched_mains"] is None
+
+
+def test_pz_and_multi_unit_aggregate_into_single_shopping_row(client, week):
+    # "pz" normalizes to bare count (None), and singular/plural ("cipolle" -> "cipolla") reuses Product.
+    r1 = make_recipe(client, "Peperoni", [("cipolla", 2, None), ("patate", 500, "g")])
+    r2 = make_recipe(client, "Burger", [("cipolle", 2, "pz"), ("patate", None, "q.b.")])
+    r3 = make_recipe(client, "Risotto", [("cipolla", 30, "g")])
+    for r in (r1, r2, r3):
+        client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r["id"]})
+
+    data = client.get(f"/api/weeks/{week['id']}/shopping").json()
+    all_items = [i for s in data["sections"] for i in s["items"]]
+    onions = [i for i in all_items if "cipoll" in i["label"].lower()]
+    potatoes = [i for i in all_items if "patat" in i["label"].lower()]
+
+    assert len(onions) == 1
+    assert onions[0]["display_qty"] == "4 + 30 g"
+    assert {r["title"] for r in onions[0]["recipes"]} == {"Peperoni", "Burger", "Risotto"}
+
+    assert len(potatoes) == 1
+    assert potatoes[0]["display_qty"] == "500 g + q.b."
+
+    # Checking the combined row survives adding an unrelated recipe, but unchecks when an extra unit grows.
+    client.patch(f"/api/shopping/items/{onions[0]['id']}", json={"checked": True})
+    r4 = make_recipe(client, "Sugo", [("cipolla", 50, "g")])
+    client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r4["id"]})
+    data2 = client.get(f"/api/weeks/{week['id']}/shopping").json()
+    onion2 = next(i for s in data2["sections"] for i in s["items"] if "cipoll" in i["label"].lower())
+    assert onion2["display_qty"] == "4 + 80 g"
+    assert onion2["checked"] is False
+
+
+def test_merge_products_consolidates_recipes_and_shopping(client, week, session):
+    from dispensapp.models import Product
+
+    # Simulate two pre-existing duplicate products in the DB.
+    p_target = Product(name="cipolla", label="Cipolla", aisle="Frutta e verdura")
+    p_source = Product(name="cipolla dorata", label="Cipolla dorata", aisle="Frutta e verdura")
+    session.add(p_target)
+    session.add(p_source)
+    session.commit()
+    session.refresh(p_target)
+    session.refresh(p_source)
+
+    r1 = make_recipe(client, "A", [("cipolla", 2, None)])
+    r2 = make_recipe(client, "B", [("cipolla dorata", 30, "g")])
+    client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r1["id"]})
+    client.post(f"/api/weeks/{week['id']}/recipes", json={"recipe_id": r2["id"]})
+
+    res = client.post(f"/api/products/{p_source.id}/merge", json={"target_id": p_target.id})
+    assert res.status_code == 200
+    assert res.json()["id"] == p_target.id
+
+    data = client.get(f"/api/weeks/{week['id']}/shopping").json()
+    all_items = [i for s in data["sections"] for i in s["items"]]
+    assert len(all_items) == 1
+    assert all_items[0]["label"] == "Cipolla"
+    assert all_items[0]["display_qty"] == "2 + 30 g"
+    assert {r["title"] for r in all_items[0]["recipes"]} == {"A", "B"}
+    assert client.get(f"/api/recipes/{r2['id']}").json()["ingredients"][0]["name"] == "Cipolla"

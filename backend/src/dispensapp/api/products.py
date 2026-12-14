@@ -6,10 +6,10 @@ from sqlmodel import col, func, select
 from ..events import broker
 from ..models import Product, RecipeIngredient, ShoppingItem, WeekPlanRecipe
 from ..services.catalog import DEFAULT_AISLES
-from ..services.planning import sync_recipe_items
+from ..services.planning import merge_products, sync_recipe_items
 from ..units import normalize_name
 from .deps import CurrentUser, DbSession
-from .schemas import ProductOut, ProductPatch
+from .schemas import ProductMergeIn, ProductOut, ProductPatch
 
 router = APIRouter(prefix="/api", tags=["products"])
 
@@ -69,6 +69,23 @@ def update_product(product_id: int, body: ProductPatch, session: DbSession, _use
     broker.publish("products")
     broker.publish("week")
     return product_out(product)
+
+
+@router.post("/products/{product_id}/merge")
+def merge_product(
+    product_id: int, body: ProductMergeIn, session: DbSession, _user: CurrentUser
+) -> ProductOut:
+    try:
+        target, _weeks = merge_products(session, product_id, body.target_id)
+    except ValueError as exc:
+        code = status.HTTP_404_NOT_FOUND if "not found" in str(exc) else status.HTTP_422_UNPROCESSABLE_CONTENT
+        raise HTTPException(code, str(exc)) from exc
+    session.commit()
+    broker.publish("products")
+    broker.publish("recipes")
+    broker.publish("recurring")
+    broker.publish("week")
+    return product_out(target)
 
 
 @router.get("/aisles")

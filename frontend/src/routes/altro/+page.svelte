@@ -8,9 +8,13 @@
 
 	let recurring = $state<Recurring[]>([]);
 	let products = $state<Product[]>([]);
+	let allProducts = $state<Product[]>([]);
 	let aisles = $state<string[]>([]);
 	let weeks = $state<WeekBrief[]>([]);
 	let productQuery = $state('');
+	let merging = $state<Product | null>(null);
+	let mergeQuery = $state('');
+	let mergingBusy = $state(false);
 	let newName = $state('');
 	let newQty = $state<number | null>(null);
 	let newUnit = $state('');
@@ -26,6 +30,7 @@
 		void live.v.products;
 		const q = productQuery;
 		api.get<Product[]>(`/api/products?limit=200&q=${encodeURIComponent(q)}`).then((p) => (products = p));
+		api.get<Product[]>('/api/products?limit=500').then((p) => (allProducts = p));
 		api.get<string[]>('/api/aisles').then((a) => (aisles = a));
 	});
 	$effect(() => {
@@ -60,6 +65,37 @@
 	async function updateProduct(p: Product, change: Partial<Product>) {
 		const updated = await api.patch<Product>(`/api/products/${p.id}`, change);
 		products = products.map((x) => (x.id === p.id ? updated : x));
+	}
+
+	const mergeTargets = $derived.by(() => {
+		if (!merging) return [];
+		const q = mergeQuery.trim().toLowerCase();
+		return allProducts
+			.filter((x) => x.id !== merging!.id && (!q || x.label.toLowerCase().includes(q)))
+			.slice(0, 30);
+	});
+
+	function openMerge(p: Product) {
+		merging = p;
+		mergeQuery = p.label.slice(0, Math.min(4, p.label.length));
+	}
+
+	async function doMerge(target: Product) {
+		if (!merging || mergingBusy) return;
+		if (!confirm(`Unire "${merging.label}" in "${target.label}"? Tutte le ricette e la spesa useranno "${target.label}".`)) {
+			return;
+		}
+		mergingBusy = true;
+		error = '';
+		try {
+			await api.post<Product>(`/api/products/${merging.id}/merge`, { target_id: target.id });
+			merging = null;
+			mergeQuery = '';
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Impossibile unire i prodotti.';
+		} finally {
+			mergingBusy = false;
+		}
 	}
 
 	async function newToken() {
@@ -130,6 +166,9 @@
 					<input type="checkbox" checked={p.is_pantry_staple} onchange={(e) => updateProduct(p, { is_pantry_staple: e.currentTarget.checked })} />
 					Dispensa
 				</label>
+				<button class="icon-btn merge-btn" onclick={() => openMerge(p)} aria-label="Unisci {p.label} in un altro prodotto" title="Unisci in un altro prodotto">
+					⇄
+				</button>
 			</li>
 		{:else}
 			<li class="muted small">Nessun prodotto.</li>
@@ -162,6 +201,41 @@
 	<h2>Account</h2>
 	<button class="btn danger" onclick={logout}>Esci</button>
 </main>
+
+{#if merging}
+	<div class="modal-backdrop" role="presentation" onclick={() => !mergingBusy && (merging = null)}>
+		<div
+			class="modal card stack"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="merge-title"
+			tabindex="-1"
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => e.key === 'Escape' && !mergingBusy && (merging = null)}
+		>
+			<div class="spread">
+				<h2 id="merge-title" style="margin:0">Unisci "{merging.label}"</h2>
+				<button class="icon-btn" disabled={mergingBusy} onclick={() => (merging = null)} aria-label="Chiudi">✕</button>
+			</div>
+			<p class="muted small" style="margin:0">
+				Scegli il prodotto da mantenere: tutte le ricette, i prodotti ricorrenti e la lista della spesa punteranno a quello scelto.
+			</p>
+			<input type="search" placeholder="Cerca prodotto destinazione…" bind:value={mergeQuery} />
+			<ul class="list merge-list">
+				{#each mergeTargets as target (target.id)}
+					<li>
+						<button class="merge-pick" disabled={mergingBusy} onclick={() => doMerge(target)}>
+							<span>{target.label}</span>
+							{#if target.aisle}<span class="muted small">{target.aisle}</span>{/if}
+						</button>
+					</li>
+				{:else}
+					<li class="muted small">Nessun prodotto corrispondente.</li>
+				{/each}
+			</ul>
+		</div>
+	</div>
+{/if}
 
 <style>
 	.list {
@@ -214,5 +288,42 @@
 	.token {
 		word-break: break-all;
 		user-select: all;
+	}
+	.merge-btn {
+		width: 32px;
+		height: 32px;
+		font-size: 1rem;
+		color: var(--muted);
+	}
+	.modal-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		background: rgb(0 0 0 / 0.45);
+		display: grid;
+		place-items: center;
+		padding: 1rem;
+	}
+	.modal {
+		width: min(100%, 420px);
+		padding: 1.15rem;
+	}
+	.merge-list {
+		max-height: 45vh;
+		overflow-y: auto;
+		margin: 0;
+		padding: 0;
+	}
+	.merge-pick {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		padding: 0.45rem 0.25rem;
+		border: none;
+		background: none;
+		text-align: left;
+		cursor: pointer;
 	}
 </style>

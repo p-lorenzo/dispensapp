@@ -21,7 +21,7 @@ from ..models import (
     WeekPlanRecipe,
 )
 from ..services import catalog, planning
-from ..units import format_qty, to_base
+from ..units import format_amounts, format_qty, to_base
 from .deps import CurrentUser, DbSession
 from .recipes import summary
 from .schemas import (
@@ -217,7 +217,7 @@ def _item_out(
         aisle=product.aisle,
         qty=item.qty,
         unit=item.unit,
-        display_qty=format_qty(item.qty, item.unit),
+        display_qty=format_amounts(item.amounts, item.qty, item.unit),
         source=item.source,
         for_pets=item.for_pets,
         recipes=[
