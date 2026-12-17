@@ -125,7 +125,7 @@
 
 		<h2>Ingredienti {#if isPet}<span class="muted small">(per {recipe.servings && recipe.servings > 1 ? `${recipe.servings} giorni` : '1 giorno'})</span>{/if}</h2>
 		<ul class="ingredients card">
-			{#each recipe.ingredients as ing (ing.product_id + (ing.note ?? '') + ing.display_qty)}
+			{#each recipe.ingredients as ing, i (i)}
 				<li>
 					<span>
 						{ing.name}
