@@ -5,7 +5,8 @@ from sqlmodel import select
 
 from ..config import get_settings
 from ..models import AuthSession, User, utcnow
-from ..security import hash_token, new_token, verify_password
+from ..security import UNKNOWN_USER_HASH, hash_token, new_token, verify_password
+from ..throttle import client_key
 from .deps import SESSION_COOKIE, CurrentUser, DbSession
 from .schemas import LoginIn, TokenOut, UserOut
 
@@ -21,11 +22,25 @@ def user_out(user: User) -> UserOut:
     )
 
 
-@router.post("/login")
-def login(body: LoginIn, response: Response, session: DbSession) -> UserOut:
-    user = session.exec(select(User).where(User.username == body.username.strip().lower())).first()
-    if user is None or not verify_password(body.password, user.password_hash):
+def _client_address(request: Request) -> str:
+    header = get_settings().client_ip_header
+    direct = request.client.host if request.client else ""
+    return (request.headers.get(header) if header else None) or direct
+
+
+@router.post("/login", responses={429: {}})
+def login(body: LoginIn, request: Request, response: Response, session: DbSession) -> UserOut:
+    username = body.username.strip().lower()
+    throttle, client = request.app.state.login_throttle, client_key(_client_address(request))
+    if wait := throttle.acquire(client, username):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "too many login attempts", headers={"Retry-After": str(wait)}
+        )
+    user = session.exec(select(User).where(User.username == username)).first()
+    valid = verify_password(body.password, user.password_hash if user else UNKNOWN_USER_HASH)
+    if user is None or not valid:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid credentials")
+    throttle.release(client, username)
     settings = get_settings()
     token = new_token()
     session.add(

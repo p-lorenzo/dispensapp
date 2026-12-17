@@ -50,7 +50,7 @@ scripts/   Dev helpers (demo seed).
 ```bash
 # backend (http://127.0.0.1:8000)
 cd backend
-export DISPENSAPP_DATA_DIR=./data DISPENSAPP_COOKIE_SECURE=false
+export DISPENSAPP_DATA_DIR=./data DISPENSAPP_COOKIE_SECURE=false DISPENSAPP_API_DOCS=true
 echo 'password123' | uv run dispensapp create-user lorenzo --display-name Lorenzo
 uv run uvicorn dispensapp.main:app --reload
 uv run pytest && uv run ruff check src tests
@@ -89,7 +89,12 @@ echo 'a-long-password' | docker exec -i dispensapp /app/.venv/bin/dispensapp cre
 | `DISPENSAPP_HOUSEHOLD_SERVINGS` | `2` | Default servings when a recipe is added to the week. |
 | `DISPENSAPP_COOKIE_SECURE` | `true` | Must stay `true` behind HTTPS. |
 | `DISPENSAPP_SESSION_DAYS` | `180` | Login lifetime. |
+| `DISPENSAPP_CLIENT_IP_HEADER` | — | Header with the real client address, used to throttle logins. Set it only when a trusted proxy overwrites it (`CF-Connecting-IP` behind Cloudflare); without it all users behind a proxy share one limit. |
+| `DISPENSAPP_API_DOCS` | `false` | Serve `/docs` and `/openapi.json`. |
 | `DISPENSAPP_IMPORTER_TOKEN` | — | Secret shared with `recipe-importer`. Link import is disabled when empty. |
+
+Failed logins are limited over 15 minutes to 10 per client address and 50 per account (`429` with
+`Retry-After`). Existing sessions are not affected, and a restart clears the counters.
 
 Behind Cloudflare Access the app works unchanged (the manifest is requested with credentials so
 the PWA stays installable). Bearer-token clients such as the iOS Shortcut also need an Access
@@ -101,8 +106,8 @@ for `/api/events` (Caddy streams it by default).
 
 ## API
 
-OpenAPI docs at `/docs`. Authentication is either the session cookie (PWA) or a personal bearer
-token created in *Altro → Accesso da Scorciatoie e agenti* (`Authorization: Bearer <token>`).
+OpenAPI docs at `/docs` when `DISPENSAPP_API_DOCS=true`. Authentication is either the session cookie
+(PWA) or a personal bearer token created in *Altro → Accesso da Scorciatoie e agenti* (`Authorization: Bearer <token>`).
 
 Main endpoints:
 

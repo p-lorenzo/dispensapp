@@ -18,7 +18,10 @@
 			session.checked = true;
 			await goto('/');
 		} catch (err) {
-			error = err instanceof ApiError && err.status === 401 ? 'Credenziali non valide' : 'Server non raggiungibile';
+			const status = err instanceof ApiError ? err.status : 0;
+			if (status === 401) error = 'Credenziali non valide';
+			else if (status === 429) error = 'Troppi tentativi. Riprova tra qualche minuto.';
+			else error = 'Server non raggiungibile';
 		} finally {
 			busy = false;
 		}

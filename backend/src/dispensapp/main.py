@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from .api import auth, dinder, events, imports, planning, products, recipes
 from .config import get_settings
 from .db import migrate
+from .throttle import LoginThrottle
 
 
 @asynccontextmanager
@@ -18,7 +19,15 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app(run_migrations: bool = True) -> FastAPI:
-    app = FastAPI(title="dispensapp", lifespan=lifespan if run_migrations else None)
+    docs = get_settings().api_docs
+    app = FastAPI(
+        title="dispensapp",
+        lifespan=lifespan if run_migrations else None,
+        docs_url="/docs" if docs else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if docs else None,
+    )
+    app.state.login_throttle = LoginThrottle()
     for module in (auth, recipes, imports, products, planning, events, dinder):
         app.include_router(module.router)
 

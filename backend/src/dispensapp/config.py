@@ -18,6 +18,10 @@ class Settings:
     static_dir: Path | None
     # Shared secret of the recipe-importer worker. Link import is disabled when missing.
     importer_token: str | None
+    # Header carrying the real client address, set by a trusted proxy (e.g. CF-Connecting-IP).
+    client_ip_header: str | None
+    # Serve /docs and /openapi.json.
+    api_docs: bool
 
     @property
     def database_url(self) -> str:
@@ -42,4 +46,6 @@ def get_settings() -> Settings:
         session_days=int(os.environ.get("DISPENSAPP_SESSION_DAYS", "180")),
         static_dir=Path(static).resolve() if static else None,
         importer_token=os.environ.get("DISPENSAPP_IMPORTER_TOKEN") or None,
+        client_ip_header=os.environ.get("DISPENSAPP_CLIENT_IP_HEADER") or None,
+        api_docs=_bool(os.environ.get("DISPENSAPP_API_DOCS", "false")),
     )

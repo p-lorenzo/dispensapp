@@ -3,8 +3,11 @@
 import hashlib
 import hmac
 import secrets
+import threading
 
 _N, _R, _P = 2**14, 8, 1
+# Each verification needs 16 MB: a burst of logins must not exhaust a 1 GB board.
+_verify_slots = threading.BoundedSemaphore(2)
 
 
 def hash_password(password: str) -> str:
@@ -20,8 +23,13 @@ def verify_password(password: str, stored: str) -> bool:
         return False
     if algo != "scrypt":
         return False
-    candidate = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p))
+    with _verify_slots:
+        candidate = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p))
     return hmac.compare_digest(candidate.hex(), digest)
+
+
+# Checked when the user does not exist, so response time does not reveal valid usernames.
+UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
 
 
 def new_token() -> str:
