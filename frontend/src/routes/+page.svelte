@@ -188,7 +188,7 @@
 					<strong>Dinder · Cosa cuciniamo oggi?</strong>
 					<span class="muted small">
 						{#if remainingMains > 0}
-							{remainingMains} {remainingMains === 1 ? 'ricetta' : 'ricette'}{#if remainingSides > 0} e {remainingSides} {remainingSides === 1 ? 'contorno' : 'contorni'}{/if} da scegliere per pranzo o cena
+							{remainingMains} {remainingMains === 1 ? 'ricetta' : 'ricette'}{#if remainingSides > 0}{' '}e {remainingSides} {remainingSides === 1 ? 'contorno' : 'contorni'}{/if} da scegliere per pranzo o cena
 						{:else}
 							Apri per vedere i match di oggi o fare swipe
 						{/if}

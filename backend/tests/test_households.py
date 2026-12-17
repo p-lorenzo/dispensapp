@@ -59,8 +59,9 @@ COLLECTIONS = {
     ("DELETE", "/api/dinder/today/{meal_slot}/votes/last"),
     ("POST", "/api/dinder/today/{meal_slot}/reset"),
 }
-# No household data, or the importer worker, which serves every household.
-EXEMPT_PREFIXES = ("/api/auth/", "/api/health", "/api/imports/claim")
+# The admin dashboard (see test_admin.py), endpoints without household data, and the importer
+# worker, which serves every household.
+EXEMPT_PREFIXES = ("/api/admin/", "/api/auth/", "/api/health", "/api/imports/claim")
 EXEMPT = {("POST", "/api/imports/{job_id}/complete"), ("POST", "/api/imports/{job_id}/fail")}
 
 

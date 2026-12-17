@@ -7,9 +7,20 @@ from ..config import get_settings
 from ..events import publish
 from ..models import AuthSession, Household, User, utcnow
 from ..security import UNKNOWN_USER_HASH, hash_password, hash_token, new_token, verify_password
+from ..services import accounts
 from ..throttle import client_key
 from .deps import SESSION_COOKIE, CurrentUser, DbSession, has_access
-from .schemas import HouseholdOut, LoginIn, PasswordChangeIn, ProfilePatch, TokenOut, UserOut
+from .schemas import (
+    HouseholdOut,
+    LinkAcceptIn,
+    LinkIn,
+    LinkPreviewOut,
+    LoginIn,
+    PasswordChangeIn,
+    ProfilePatch,
+    TokenOut,
+    UserOut,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -24,13 +35,6 @@ def user_out(session: DbSession, user: User) -> UserOut:
         is_admin=user.is_admin,
         household=HouseholdOut.model_validate(household, from_attributes=True),
     )
-
-
-def end_sessions(session: DbSession, user: User, keep: str | None = None) -> None:
-    """Sign a user out everywhere, except for the session with the cookie value `keep`."""
-    for auth_session in session.exec(select(AuthSession).where(AuthSession.user_id == user.id)):
-        if not keep or auth_session.id != hash_token(keep):
-            session.delete(auth_session)
 
 
 def start_session(session: DbSession, response: Response, user: User) -> None:
@@ -90,6 +94,36 @@ def logout(request: Request, response: Response, session: DbSession) -> None:
     response.delete_cookie(SESSION_COOKIE, path="/")
 
 
+def _link_user(session: DbSession, token: str) -> tuple[User, Household]:
+    user = accounts.user_by_link(session, token)
+    household = session.get(Household, user.household_id) if user else None
+    if user is None or not has_access(user, household):
+        raise HTTPException(status.HTTP_410_GONE, "link expired or already used")
+    return user, household
+
+
+# The token travels in the body, and in the URL fragment of the page, so it never reaches access logs.
+@router.post("/link", responses={410: {}})
+def preview_link(body: LinkIn, session: DbSession) -> LinkPreviewOut:
+    user, household = _link_user(session, body.token)
+    return LinkPreviewOut(
+        username=user.username,
+        display_name=user.display_name,
+        household=household.name,
+        is_invite=accounts.is_pending(user),
+    )
+
+
+@router.post("/link/accept", responses={410: {}})
+def accept_link(body: LinkAcceptIn, response: Response, session: DbSession) -> UserOut:
+    """Choose the password and sign in on this device."""
+    user, _household = _link_user(session, body.token)
+    accounts.use_link(session, user, body.password)
+    start_session(session, response, user)
+    session.commit()
+    return user_out(session, user)
+
+
 @router.get("/me")
 def me(user: CurrentUser, session: DbSession) -> UserOut:
     return user_out(session, user)
@@ -111,7 +145,7 @@ def change_password(body: PasswordChangeIn, request: Request, user: CurrentUser,
         raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong password")
     user.password_hash = hash_password(body.new)
     session.add(user)
-    end_sessions(session, user, keep=request.cookies.get(SESSION_COOKIE))
+    accounts.end_sessions(session, user, keep=request.cookies.get(SESSION_COOKIE))
     session.commit()
 
 
