@@ -151,7 +151,7 @@
 			oninput={autocomplete}
 			enterkeyhint="done"
 			autocomplete="off"
-			disabled={fromCache}
+			disabled={!data || fromCache}
 		/>
 		<button class="btn primary" disabled={!text.trim() || fromCache} aria-label="Aggiungi">＋</button>
 	</form>
