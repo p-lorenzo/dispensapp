@@ -19,6 +19,7 @@ def utcnow() -> datetime:
 class SourceType(StrEnum):
     tiktok = "tiktok"
     instagram = "instagram"
+    youtube = "youtube"
     web = "web"
     manual = "manual"
 
@@ -50,6 +51,13 @@ class RecurringMode(StrEnum):
 class MealSlot(StrEnum):
     lunch = "lunch"
     dinner = "dinner"
+
+
+class ImportStatus(StrEnum):
+    queued = "queued"
+    running = "running"
+    done = "done"
+    failed = "failed"
 
 
 class User(SQLModel, table=True):
@@ -110,6 +118,23 @@ class RecipeIngredient(SQLModel, table=True):
     note: str | None = None
     # Original text as found in the source, kept for review and re-parsing.
     raw_text: str | None = None
+
+
+class ImportJob(SQLModel, table=True):
+    """A link waiting to be turned into a draft recipe by the external importer."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    url: str = Field(index=True)
+    # Caption or recipe text pasted by the user, for sources the importer cannot read.
+    text: str | None = None
+    status: ImportStatus = Field(default=ImportStatus.queued, index=True)
+    # Bumped on every claim, so a worker that lost its lease cannot report a stale result.
+    attempts: int = 0
+    error: str | None = None
+    recipe_id: int | None = Field(default=None, foreign_key="recipe.id", ondelete="SET NULL")
+    created_by_id: int | None = Field(default=None, foreign_key="user.id")
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
 
 
 class WeekPlan(SQLModel, table=True):

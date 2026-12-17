@@ -16,6 +16,8 @@ class Settings:
     session_days: int
     # Built frontend (SvelteKit static output). Not served when missing.
     static_dir: Path | None
+    # Shared secret of the recipe-importer worker. Link import is disabled when missing.
+    importer_token: str | None
 
     @property
     def database_url(self) -> str:
@@ -39,4 +41,5 @@ def get_settings() -> Settings:
         cookie_secure=_bool(os.environ.get("DISPENSAPP_COOKIE_SECURE", "true")),
         session_days=int(os.environ.get("DISPENSAPP_SESSION_DAYS", "180")),
         static_dir=Path(static).resolve() if static else None,
+        importer_token=os.environ.get("DISPENSAPP_IMPORTER_TOKEN") or None,
     )

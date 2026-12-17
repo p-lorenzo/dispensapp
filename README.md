@@ -4,9 +4,9 @@ Self-hosted PWA for a two-person household: a shared **recipe catalog**, the **w
 (the set of recipes picked for the week) and the **shopping list** generated from it, plus
 manual and recurring items (milk, coffee, snacks).
 
-Recipe ingestion from TikTok / Instagram / websites is out of scope for the app itself: an
-external agent on a machine with an LLM harness extracts recipes and pushes them through the
-API (see [Importing recipes](#importing-recipes-agents)).
+The app itself never scrapes: links added in *Ricette → Da link* are queued and processed by the
+separate [recipe-importer](#link-import-recipe-importer) container. External agents can also push
+recipes through the API (see [Importing recipes](#importing-recipes-agents)).
 
 ## Domain
 
@@ -41,6 +41,7 @@ API (see [Importing recipes](#importing-recipes-agents)).
 ```
 backend/   FastAPI + SQLModel + Alembic (SQLite, WAL). Serves the API and the built PWA.
 frontend/  SvelteKit 3 SPA (adapter-static), native service worker, no UI framework.
+importer/  Worker that turns queued links into drafts (scraping, captions, LLM). Own image.
 scripts/   Dev helpers (demo seed).
 ```
 
@@ -88,6 +89,7 @@ echo 'a-long-password' | docker exec -i dispensapp /app/.venv/bin/dispensapp cre
 | `DISPENSAPP_HOUSEHOLD_SERVINGS` | `2` | Default servings when a recipe is added to the week. |
 | `DISPENSAPP_COOKIE_SECURE` | `true` | Must stay `true` behind HTTPS. |
 | `DISPENSAPP_SESSION_DAYS` | `180` | Login lifetime. |
+| `DISPENSAPP_IMPORTER_TOKEN` | — | Secret shared with `recipe-importer`. Link import is disabled when empty. |
 
 Behind Cloudflare Access the app works unchanged (the manifest is requested with credentials so
 the PWA stays installable). Bearer-token clients such as the iOS Shortcut also need an Access
@@ -110,6 +112,8 @@ Main endpoints:
 | `GET` | `/api/recipes/lookup?url=` | Find a recipe by its source URL (404 if absent). |
 | `POST` / `PUT` / `DELETE` | `/api/recipes[/{id}]` | Create / replace / delete. |
 | `POST` | `/api/recipes/{id}/image` | Multipart image upload. |
+| `POST` / `GET` | `/api/imports` | Queue a link (`{"url": "…", "text": "optional pasted text"}`) / list recent imports. |
+| `POST` / `DELETE` | `/api/imports/{id}/retry`, `/api/imports/{id}` | Retry a failed import / drop it from the list. |
 | `GET` | `/api/weeks/active` | Active cycle (created on demand). |
 | `POST` | `/api/weeks/active/close` | Archive active cycle and open a fresh one. |
 | `POST` / `PATCH` / `DELETE` | `/api/weeks/{id}/recipes[/{recipe_id}]` | Plan edits. |
@@ -120,7 +124,47 @@ Main endpoints:
 | `POST` | `/api/dinder/today/{meal_slot}/votes` | Record a swipe (`{"recipe_id": 1, "liked": true}`). |
 | `DELETE` | `/api/dinder/today/{meal_slot}/votes/last` | Undo last swipe before results are revealed. |
 | `POST` | `/api/dinder/today/{meal_slot}/reset` | Reset swipes (`{"scope": "me" | "all"}`). |
-| `GET` | `/api/events` | SSE change notifications (`topic`: recipes, week, products, recurring, dinder). |
+| `GET` | `/api/events` | SSE change notifications (`topic`: recipes, week, products, recurring, dinder, imports). |
+
+### Link import (recipe-importer)
+
+```
+PWA -> POST /api/imports -> importjob table <- claim / complete / fail <- recipe-importer
+                                                                            |- web page, YouTube
+                                                                            |- STT_BASE_URL (Whisper)
+                                                                            `- LLM_BASE_URL
+```
+
+| Source | What is imported |
+|---|---|
+| Recipe websites | Everything, via [recipe-scrapers](https://github.com/hhursev/recipe-scrapers); plain page text as fallback. |
+| Cookidoo | Ingredients, servings, time and photo. Steps need a subscription, so the draft links to the original. |
+| YouTube, Shorts | Description plus captions in the original language; Whisper when there are none. |
+| TikTok, Instagram | Only from text pasted by the user: both require a login. |
+
+- The result is always a draft. Italian structured steps are copied verbatim; the LLM only normalises
+  ingredients, tags and flags, and translates foreign recipes.
+- The LLM output is checked against the source: skipped ingredients are restored, quantities or
+  products that the source does not mention are listed in the notes as "Da controllare", and a catalog
+  product is only reused when it matches the source's wording.
+- Links are untrusted: the worker refuses private addresses (checked on the resolved IP, redirects
+  included) and its token only works on the queue endpoints.
+- Jobs stay queued while the LLM is down. A job lost by a crashed worker is recovered at its restart.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DISPENSAPP_IMPORTER_TOKEN` | — | Same value as the app. Required. |
+| `DISPENSAPP_URL` | `http://dispensapp:8000` | |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | `http://llama:8080/v1`, `local`, `gemma-4-E4B` | Any OpenAI-compatible API with JSON Schema output. |
+| `LLM_TIMEOUT_SEC` | `600` | |
+| `STT_BASE_URL`, `STT_MODEL` | —, Whisper large-v3-turbo | Optional OpenAI-compatible transcription. |
+
+When YouTube stops working, rebuild to get the latest yt-dlp:
+`docker compose build --no-cache recipe-importer && docker compose up -d recipe-importer`.
+
+```bash
+cd importer && uv run python -m pytest && uv run ruff check .
+```
 
 ### Importing recipes (agents)
 

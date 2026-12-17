@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
-from .api import auth, dinder, events, planning, products, recipes
+from .api import auth, dinder, events, imports, planning, products, recipes
 from .config import get_settings
 from .db import migrate
 
@@ -19,7 +19,7 @@ async def lifespan(_app: FastAPI):
 
 def create_app(run_migrations: bool = True) -> FastAPI:
     app = FastAPI(title="dispensapp", lifespan=lifespan if run_migrations else None)
-    for module in (auth, recipes, products, planning, events, dinder):
+    for module in (auth, recipes, imports, products, planning, events, dinder):
         app.include_router(module.router)
 
     @app.get("/api/health", include_in_schema=False)

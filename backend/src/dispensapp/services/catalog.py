@@ -174,6 +174,19 @@ def all_tags(session: Session, kind: RecipeKind | None = None) -> list[str]:
     return sorted(tags)
 
 
+def recipe_product_names(session: Session, kind: RecipeKind) -> list[str]:
+    """Products used by recipes of this kind, most used first."""
+    stmt = (
+        select(Product.name)
+        .join(RecipeIngredient, col(RecipeIngredient.product_id) == Product.id)
+        .join(Recipe, col(Recipe.id) == RecipeIngredient.recipe_id)
+        .where(Recipe.kind == kind)
+        .group_by(col(Product.id))
+        .order_by(func.count().desc(), col(Product.name))
+    )
+    return list(session.exec(stmt).all())
+
+
 # --- images -----------------------------------------------------------------
 
 

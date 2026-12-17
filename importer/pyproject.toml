@@ -1,0 +1,33 @@
+[project]
+name = "recipe-importer"
+version = "0.1.0"
+description = "Turns recipe links into dispensapp drafts with a local or remote LLM"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.29.0",
+    "pydantic>=2.12",
+    "recipe-scrapers>=15.14.0",
+    "trafilatura>=2.4.0",
+    # Sites change under it constantly: rebuild with --no-cache to pick up the latest release.
+    "yt-dlp[default]>=2026.12.6",
+]
+
+[project.scripts]
+recipe-importer = "recipe_importer.worker:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest>=9.2.0", "ruff>=0.17.6"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

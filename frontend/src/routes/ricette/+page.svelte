@@ -58,7 +58,10 @@
 <main class="page">
 	<header class="spread">
 		<h1>Ricette</h1>
-		<a class="btn primary small" href="/ricette/nuova">＋ Nuova</a>
+		<div class="row">
+			<a class="btn small" href="/ricette/importa">🔗 Da link</a>
+			<a class="btn primary small" href="/ricette/nuova">＋ Nuova</a>
+		</div>
 	</header>
 
 	<div class="filters stack">

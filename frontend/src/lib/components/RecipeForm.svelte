@@ -47,6 +47,7 @@
 
 	function guessSource(url: string): SourceType {
 		if (/tiktok\.com/.test(url)) return 'tiktok';
+		if (/(youtube\.com|youtu\.be)/.test(url)) return 'youtube';
 		if (/instagram\.com/.test(url)) return 'instagram';
 		return url ? 'web' : 'manual';
 	}
