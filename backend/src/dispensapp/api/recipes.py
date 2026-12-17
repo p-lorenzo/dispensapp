@@ -7,10 +7,20 @@ from sqlmodel import col, func, or_, select
 
 from ..config import get_settings
 from ..events import publish
-from ..models import DinderVote, Product, Recipe, RecipeIngredient, RecipeKind, RecipeStatus, WeekPlanRecipe
+from ..models import (
+    DinderVote,
+    Module,
+    Product,
+    Recipe,
+    RecipeIngredient,
+    RecipeKind,
+    RecipeStatus,
+    WeekPlanRecipe,
+)
 from ..services import catalog, planning
+from ..tenancy import module_on
 from ..units import format_qty
-from .deps import CurrentUser, DbSession
+from .deps import CurrentUser, DbSession, check_module
 from .schemas import IngredientOut, RecipeIn, RecipeOut, RecipeSummary
 
 router = APIRouter(tags=["recipes"])
@@ -84,9 +94,14 @@ def recipe_data(body: RecipeIn) -> catalog.RecipeData:
     )
 
 
-def _get(session: DbSession, recipe_id: int) -> Recipe:
+def _check_kind(session: DbSession, kind: RecipeKind) -> None:
+    if kind == RecipeKind.pet:
+        check_module(session, Module.pets)
+
+
+def get_recipe_or_404(session: DbSession, recipe_id: int) -> Recipe:
     recipe = session.get(Recipe, recipe_id)
-    if recipe is None:
+    if recipe is None or (recipe.kind == RecipeKind.pet and not module_on(session, Module.pets)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "recipe not found")
     return recipe
 
@@ -120,6 +135,7 @@ def list_recipes(
     not_planned_weeks: Annotated[int | None, Query(ge=1)] = None,
     sort: Annotated[str, Query(pattern="^(recent|title|least_recent_planned)$")] = "recent",
 ) -> list[RecipeSummary]:
+    _check_kind(session, kind)
     sub = catalog.last_planned_subquery()
     stmt = (
         select(Recipe, sub.c.last_planned)
@@ -161,11 +177,12 @@ def lookup_by_url(url: str, session: DbSession, _user: CurrentUser) -> RecipeSum
 
 @router.get("/api/recipes/{recipe_id}")
 def get_recipe(recipe_id: int, session: DbSession, _user: CurrentUser) -> RecipeOut:
-    return recipe_out(session, _get(session, recipe_id))
+    return recipe_out(session, get_recipe_or_404(session, recipe_id))
 
 
 @router.post("/api/recipes", status_code=status.HTTP_201_CREATED, responses={409: {}})
 def create_recipe(body: RecipeIn, session: DbSession, user: CurrentUser):
+    _check_kind(session, body.kind)
     if body.source_url and (existing := catalog.find_recipe_by_url(session, body.source_url)):
         return JSONResponse(
             {"detail": "recipe with this source_url already exists", "id": existing.id},
@@ -181,7 +198,8 @@ def create_recipe(body: RecipeIn, session: DbSession, user: CurrentUser):
 
 @router.put("/api/recipes/{recipe_id}")
 def update_recipe(recipe_id: int, body: RecipeIn, session: DbSession, _user: CurrentUser) -> RecipeOut:
-    recipe = _get(session, recipe_id)
+    _check_kind(session, body.kind)
+    recipe = get_recipe_or_404(session, recipe_id)
     other = catalog.find_recipe_by_url(session, body.source_url) if body.source_url else None
     if other and other.id != recipe.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "another recipe has this source_url")
@@ -197,7 +215,7 @@ def update_recipe(recipe_id: int, body: RecipeIn, session: DbSession, _user: Cur
 
 @router.delete("/api/recipes/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_recipe(recipe_id: int, session: DbSession, _user: CurrentUser) -> None:
-    recipe = _get(session, recipe_id)
+    recipe = get_recipe_or_404(session, recipe_id)
     week_ids = planning.weeks_using_recipe(session, recipe_id)
     for entry in session.exec(select(WeekPlanRecipe).where(WeekPlanRecipe.recipe_id == recipe_id)):
         session.delete(entry)
@@ -225,7 +243,7 @@ def delete_recipe(recipe_id: int, session: DbSession, _user: CurrentUser) -> Non
 
 @router.post("/api/recipes/{recipe_id}/image")
 async def upload_image(recipe_id: int, file: UploadFile, session: DbSession, _user: CurrentUser) -> RecipeOut:
-    recipe = _get(session, recipe_id)
+    recipe = get_recipe_or_404(session, recipe_id)
     data = await file.read(catalog.MAX_IMAGE_BYTES + 1)
     try:
         name = catalog.store_image(data, file.content_type, file.filename or "")
@@ -241,6 +259,7 @@ async def upload_image(recipe_id: int, file: UploadFile, session: DbSession, _us
 
 @router.get("/api/tags")
 def list_tags(session: DbSession, _user: CurrentUser, kind: RecipeKind = RecipeKind.human) -> list[str]:
+    _check_kind(session, kind)
     return catalog.all_tags(session, kind=kind)
 
 

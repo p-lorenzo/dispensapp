@@ -16,6 +16,7 @@ from .models import (
     DinderVote,
     Household,
     ImportJob,
+    Module,
     Product,
     Recipe,
     RecipeIngredient,
@@ -59,6 +60,10 @@ def current_household(session: Session) -> Household:
     if household is None:
         raise MissingHouseholdError("no household selected for this session")
     return household
+
+
+def module_on(session: Session, module: Module) -> bool:
+    return module in current_household(session).modules
 
 
 def owned_ids(model: type, household_id: int):

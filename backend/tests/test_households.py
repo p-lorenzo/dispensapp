@@ -53,6 +53,7 @@ COLLECTIONS = {
     ("GET", "/api/imports"),
     ("POST", "/api/imports"),
     ("GET", "/api/events"),
+    ("PATCH", "/api/household"),
     ("GET", "/api/dinder/today"),
     ("POST", "/api/dinder/today/{meal_slot}/votes"),
     ("DELETE", "/api/dinder/today/{meal_slot}/votes/last"),

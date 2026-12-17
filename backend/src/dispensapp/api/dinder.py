@@ -2,19 +2,21 @@
 
 from datetime import date
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import col, select
 
 from ..events import publish
-from ..models import DinderSession, DinderVote, MealSlot, Recipe, User, WeekPlanRecipe
+from ..models import DinderSession, DinderVote, MealSlot, Module, Recipe, User, WeekPlanRecipe
 from ..services import dinder as dinder_svc
 from ..services import planning
 from ..tenancy import current_household
-from .deps import CurrentUser, DbSession
+from .deps import CurrentUser, DbSession, require_module
 from .recipes import summary
 from .schemas import DinderCardOut, DinderResetIn, DinderSlotOut, DinderTodayOut, DinderVoteIn
 
-router = APIRouter(prefix="/api/dinder", tags=["dinder"])
+router = APIRouter(
+    prefix="/api/dinder", tags=["dinder"], dependencies=[Depends(require_module(Module.dinder))]
+)
 
 
 def _card(

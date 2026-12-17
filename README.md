@@ -13,6 +13,7 @@ recipes through the API (see [Importing recipes](#importing-recipes-agents)).
 | Term | Meaning |
 |---|---|
 | Household | A family. Owns its catalog, products, weeks, lists and imports; nothing is shared with the others. An account belongs to one household. |
+| Module | Optional feature switched on per household by the admin: `pets`, `dinder`, `imports` (links). New households start with `imports` only. Switching one off hides it and blocks its API without deleting data. |
 | Recipe | Catalog entry (`kind=human` or `kind=pet`). `status=draft` means imported and awaiting human review; drafts are hidden from the catalog until approved. Pet recipes are authored per 1 day and scaled by planned days. |
 | Product | Canonical item (`name` lowercased) shared by recipe ingredients and list items. Owns the supermarket **aisle** and the **pantry staple** flag. |
 | Pantry staple | Always at home (salt, oil). Excluded from generated lists, shown under "Controlla in dispensa". Common ones are flagged automatically on creation. |
@@ -136,7 +137,8 @@ Main endpoints:
 | `POST` | `/api/dinder/today/{meal_slot}/votes` | Record a swipe (`{"recipe_id": 1, "liked": true}`). |
 | `DELETE` | `/api/dinder/today/{meal_slot}/votes/last` | Undo last swipe before results are revealed. |
 | `POST` | `/api/dinder/today/{meal_slot}/reset` | Reset swipes (`{"scope": "me" | "all"}`). |
-| `GET` | `/api/events` | SSE change notifications (`topic`: recipes, week, products, recurring, dinder, imports). |
+| `PATCH` | `/api/household` | Servings of the household; the open week keeps its number of meals. |
+| `GET` | `/api/events` | SSE change notifications (`topic`: recipes, week, products, recurring, dinder, imports, household). |
 
 ### Link import (recipe-importer)
 

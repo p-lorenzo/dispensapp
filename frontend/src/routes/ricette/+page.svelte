@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api, qs } from '#lib/api.ts';
 	import { live } from '#lib/live.svelte.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import { activeWeek } from '#lib/week.svelte.ts';
 	import RecipeCard from '#lib/components/RecipeCard.svelte';
 	import type { RecipeSummary } from '#lib/types.ts';
@@ -59,7 +60,7 @@
 	<header class="spread">
 		<h1>Ricette</h1>
 		<div class="row">
-			<a class="btn small" href="/ricette/importa">🔗 Da link</a>
+			{#if session.has('imports')}<a class="btn small" href="/ricette/importa">🔗 Da link</a>{/if}
 			<a class="btn primary small" href="/ricette/nuova">＋ Nuova</a>
 		</div>
 	</header>

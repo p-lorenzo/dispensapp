@@ -7,11 +7,23 @@ export type ItemSource = 'recipe' | 'recurring' | 'manual';
 export type RecurringMode = 'auto' | 'suggest';
 export type MealSlot = 'lunch' | 'dinner';
 
+export type Module = 'pets' | 'dinder' | 'imports';
+
+export interface Household {
+	id: number;
+	name: string;
+	/** Servings of one meal at home. */
+	servings: number;
+	modules: Module[];
+}
+
 export interface User {
 	id: number;
 	username: string;
 	display_name: string;
 	has_api_token: boolean;
+	is_admin: boolean;
+	household: Household;
 }
 
 export interface Product {

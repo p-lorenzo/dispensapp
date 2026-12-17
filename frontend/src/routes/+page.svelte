@@ -2,6 +2,7 @@
 	import { api, qs } from '#lib/api.ts';
 	import { weekLabel, weeksAgo } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import { activeWeek } from '#lib/week.svelte.ts';
 	import Thumb from '#lib/components/Thumb.svelte';
 	import type { PlanEntry, RecipeSummary, Week } from '#lib/types.ts';
@@ -180,20 +181,22 @@
 			<a class="btn primary small" href="/spesa">🛒 {week.open_items} da comprare</a>
 		</section>
 
-		<a class="dinder-cta card" href="/dinder">
-			<span class="dinder-icon" aria-hidden="true">🔥</span>
-			<div class="dinder-copy">
-				<strong>Dinder · Cosa cuciniamo oggi?</strong>
-				<span class="muted small">
-					{#if remainingMains > 0}
-						{remainingMains} {remainingMains === 1 ? 'ricetta' : 'ricette'}{#if remainingSides > 0} e {remainingSides} {remainingSides === 1 ? 'contorno' : 'contorni'}{/if} da scegliere per pranzo o cena
-					{:else}
-						Apri per vedere i match di oggi o fare swipe
-					{/if}
-				</span>
-			</div>
-			<span class="dinder-arrow" aria-hidden="true">›</span>
-		</a>
+		{#if session.has('dinder')}
+			<a class="dinder-cta card" href="/dinder">
+				<span class="dinder-icon" aria-hidden="true">🔥</span>
+				<div class="dinder-copy">
+					<strong>Dinder · Cosa cuciniamo oggi?</strong>
+					<span class="muted small">
+						{#if remainingMains > 0}
+							{remainingMains} {remainingMains === 1 ? 'ricetta' : 'ricette'}{#if remainingSides > 0} e {remainingSides} {remainingSides === 1 ? 'contorno' : 'contorni'}{/if} da scegliere per pranzo o cena
+						{:else}
+							Apri per vedere i match di oggi o fare swipe
+						{/if}
+					</span>
+				</div>
+				<span class="dinder-arrow" aria-hidden="true">›</span>
+			</a>
+		{/if}
 
 		{#if planned === 0}
 			<div class="empty">
@@ -369,29 +372,6 @@
 	.controls {
 		margin-top: 0.35rem;
 		gap: 1rem;
-	}
-	.stepper {
-		display: inline-flex;
-		align-items: center;
-		border: 1px solid var(--line);
-		border-radius: 999px;
-	}
-	.stepper button {
-		border: none;
-		background: none;
-		width: 32px;
-		height: 30px;
-		cursor: pointer;
-		font-size: 1rem;
-	}
-	.stepper button:disabled {
-		opacity: 0.3;
-		cursor: default;
-	}
-	.stepper span {
-		font-size: 0.85rem;
-		min-width: 4.5rem;
-		text-align: center;
 	}
 	.ideas {
 		display: flex;

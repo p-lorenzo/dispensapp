@@ -11,10 +11,10 @@ from sqlmodel import col, select
 
 from ..config import get_settings
 from ..events import publish
-from ..models import Household, ImportJob, ImportStatus, Recipe, RecipeKind, RecipeStatus, utcnow
+from ..models import Household, ImportJob, ImportStatus, Module, Recipe, RecipeKind, RecipeStatus, utcnow
 from ..services import catalog, imports
 from ..tenancy import enter_all_households, enter_household
-from .deps import CurrentUser, DbSession
+from .deps import CurrentUser, DbSession, require_module
 from .recipes import recipe_data
 from .schemas import ImportClaimOut, ImportCompleteIn, ImportFailIn, ImportIn, ImportOut, ImportRetryIn
 
@@ -22,6 +22,10 @@ router = APIRouter(prefix="/api/imports", tags=["imports"])
 
 # The worker polls every few seconds: keep that out of the access log.
 logging.getLogger("uvicorn.access").addFilter(lambda record: "/api/imports/claim" not in record.getMessage())
+
+
+# For the endpoints used by people: links already queued are still processed when the module is off.
+user_endpoint = [Depends(require_module(Module.imports))]
 
 
 def require_worker(request: Request, session: DbSession) -> None:
@@ -61,7 +65,7 @@ def _leased(session: DbSession, job_id: int, attempt: int) -> ImportJob:
     return job
 
 
-@router.get("")
+@router.get("", dependencies=user_endpoint)
 def list_imports(session: DbSession, _user: CurrentUser) -> list[ImportOut]:
     rows = session.exec(
         select(ImportJob, Recipe.title)
@@ -72,7 +76,9 @@ def list_imports(session: DbSession, _user: CurrentUser) -> list[ImportOut]:
     return [_out(job, title) for job, title in rows]
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED, responses={409: {}, 503: {}})
+@router.post(
+    "", status_code=status.HTTP_202_ACCEPTED, dependencies=user_endpoint, responses={409: {}, 503: {}}
+)
 def create_import(body: ImportIn, session: DbSession, user: CurrentUser):
     if not get_settings().importer_token:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "link import is not configured")
@@ -94,7 +100,7 @@ def create_import(body: ImportIn, session: DbSession, user: CurrentUser):
     return _out(job, None)
 
 
-@router.post("/{job_id}/retry")
+@router.post("/{job_id}/retry", dependencies=user_endpoint)
 def retry_import(job_id: int, body: ImportRetryIn, session: DbSession, _user: CurrentUser) -> ImportOut:
     job = _get(session, job_id)
     if job.status != ImportStatus.failed:
@@ -108,7 +114,7 @@ def retry_import(job_id: int, body: ImportRetryIn, session: DbSession, _user: Cu
     return _out(job, None)
 
 
-@router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=user_endpoint)
 def delete_import(job_id: int, session: DbSession, _user: CurrentUser) -> None:
     """Drop the queue entry only; an imported recipe stays in the catalog."""
     session.delete(_get(session, job_id))

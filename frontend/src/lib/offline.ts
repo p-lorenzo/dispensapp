@@ -11,6 +11,15 @@ import type { Shopping } from './types';
 const QUEUE_KEY = 'dispensapp:queue';
 const cacheKey = (weekId: number) => `dispensapp:shopping:${weekId}`;
 
+/** Forget everything saved on this device: the next person to sign in may be from another household. */
+export async function clearLocalData() {
+	for (const key of Object.keys(localStorage)) {
+		if (key.startsWith('dispensapp:')) localStorage.removeItem(key);
+	}
+	// Same name as in the service worker.
+	if ('caches' in window) await caches.delete('dispensapp-images').catch(() => false);
+}
+
 export interface ToggleOp {
 	itemId: number;
 	checked: boolean;

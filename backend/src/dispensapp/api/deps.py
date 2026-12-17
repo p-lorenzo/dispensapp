@@ -4,15 +4,16 @@ Two ways in: the session cookie (PWA) or a personal bearer token (iOS Shortcut,
 import agents). Both resolve to the same User, and bind the database session to its household.
 """
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlmodel import Session, select
 
 from ..db import get_session
-from ..models import AuthSession, Household, User, utcnow
+from ..models import AuthSession, Household, Module, User, utcnow
 from ..security import hash_token
-from ..tenancy import enter_household
+from ..tenancy import enter_household, module_on
 
 SESSION_COOKIE = "dispensapp_session"
 
@@ -52,3 +53,17 @@ def _authenticate(request: Request, session: Session) -> User:
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+def check_module(session: Session, module: Module) -> None:
+    if not module_on(session, module):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"module {module} is off")
+
+
+def require_module(module: Module) -> Callable[..., None]:
+    """Dependency for endpoints that belong entirely to a module."""
+
+    def check(session: DbSession, _user: CurrentUser) -> None:
+        check_module(session, module)
+
+    return check
