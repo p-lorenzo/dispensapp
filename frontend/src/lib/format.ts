@@ -32,6 +32,7 @@ export function weeksAgo(isoDate: string | null): string {
 
 export const SOURCE_LABEL: Record<string, string> = {
 	tiktok: 'TikTok',
+	youtube: 'YouTube',
 	instagram: 'Instagram',
 	web: 'Web',
 	manual: 'Manuale'

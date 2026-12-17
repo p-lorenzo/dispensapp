@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..models import ItemSource, MealSlot, RecipeKind, RecipeStatus, RecurringMode, SourceType
+from ..models import ImportStatus, ItemSource, MealSlot, RecipeKind, RecipeStatus, RecurringMode, SourceType
 
 
 class LoginIn(BaseModel):
@@ -67,6 +67,50 @@ class RecipeIn(BaseModel):
     image_url: str | None = Field(
         default=None, description="Remote image downloaded and stored by the server"
     )
+
+
+class ImportIn(BaseModel):
+    url: str = Field(min_length=1, max_length=4000, description="Link, or share text containing one")
+    text: str | None = Field(default=None, max_length=20000, description="Pasted caption or recipe text")
+
+
+class ImportRetryIn(BaseModel):
+    text: str | None = Field(default=None, max_length=20000)
+
+
+class ImportOut(BaseModel):
+    id: int
+    url: str
+    status: ImportStatus
+    error: str | None
+    recipe_id: int | None
+    recipe_title: str | None
+    created_at: datetime
+
+
+class ImportClaimOut(BaseModel):
+    """Everything the worker needs, so it never has to read the catalog."""
+
+    id: int
+    attempt: int
+    url: str
+    text: str | None
+    aisles: list[str]
+    tags: list[str]
+    # Existing product names, so the same thing is not added under a second name.
+    products: list[str]
+
+
+class ImportCompleteIn(BaseModel):
+    attempt: int
+    recipe: RecipeIn
+    image_base64: str | None = None
+    image_type: str | None = None
+
+
+class ImportFailIn(BaseModel):
+    attempt: int
+    error: str = Field(min_length=1, max_length=500)
 
 
 class IngredientOut(BaseModel):

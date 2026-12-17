@@ -1,6 +1,6 @@
 // Mirrors backend/src/dispensapp/api/schemas.py.
 
-export type SourceType = 'tiktok' | 'instagram' | 'web' | 'manual';
+export type SourceType = 'tiktok' | 'instagram' | 'youtube' | 'web' | 'manual';
 export type RecipeKind = 'human' | 'pet';
 export type RecipeStatus = 'draft' | 'ready';
 export type ItemSource = 'recipe' | 'recurring' | 'manual';
@@ -79,6 +79,18 @@ export interface RecipeInput {
 	is_side: boolean;
 	ingredients: IngredientInput[];
 	image_url?: string | null;
+}
+
+export type ImportStatus = 'queued' | 'running' | 'done' | 'failed';
+
+export interface ImportJob {
+	id: number;
+	url: string;
+	status: ImportStatus;
+	error: string | null;
+	recipe_id: number | null;
+	recipe_title: string | null;
+	created_at: string;
 }
 
 export interface PlanEntry {

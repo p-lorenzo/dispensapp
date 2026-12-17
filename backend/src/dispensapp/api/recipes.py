@@ -67,7 +67,7 @@ def recipe_out(session: DbSession, recipe: Recipe) -> RecipeOut:
     )
 
 
-def _data(body: RecipeIn) -> catalog.RecipeData:
+def recipe_data(body: RecipeIn) -> catalog.RecipeData:
     return catalog.RecipeData(
         title=body.title,
         kind=body.kind,
@@ -172,7 +172,7 @@ def create_recipe(body: RecipeIn, session: DbSession, user: CurrentUser):
             status_code=status.HTTP_409_CONFLICT,
         )
     recipe = Recipe(title=body.title, created_by_id=user.id)
-    catalog.apply_recipe(session, recipe, _data(body))
+    catalog.apply_recipe(session, recipe, recipe_data(body))
     _attach_remote_image(recipe, body.image_url)
     session.commit()
     broker.publish("recipes")
@@ -185,7 +185,7 @@ def update_recipe(recipe_id: int, body: RecipeIn, session: DbSession, _user: Cur
     other = catalog.find_recipe_by_url(session, body.source_url) if body.source_url else None
     if other and other.id != recipe.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "another recipe has this source_url")
-    catalog.apply_recipe(session, recipe, _data(body))
+    catalog.apply_recipe(session, recipe, recipe_data(body))
     _attach_remote_image(recipe, body.image_url)
     week_ids = _resync_weeks(session, recipe.id)
     session.commit()
