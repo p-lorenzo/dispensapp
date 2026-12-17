@@ -9,8 +9,6 @@ from pathlib import Path
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
-    # Servings the household usually cooks; recipes are scaled to this by default.
-    household_servings: int
     # Set to false only for plain-HTTP local development.
     cookie_secure: bool
     session_days: int
@@ -41,7 +39,6 @@ def get_settings() -> Settings:
     static = os.environ.get("DISPENSAPP_STATIC_DIR")
     return Settings(
         data_dir=Path(os.environ.get("DISPENSAPP_DATA_DIR", "./data")).resolve(),
-        household_servings=int(os.environ.get("DISPENSAPP_HOUSEHOLD_SERVINGS", "2")),
         cookie_secure=_bool(os.environ.get("DISPENSAPP_COOKIE_SECURE", "true")),
         session_days=int(os.environ.get("DISPENSAPP_SESSION_DAYS", "180")),
         static_dir=Path(static).resolve() if static else None,

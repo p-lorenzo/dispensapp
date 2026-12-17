@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlmodel import col, func, or_, select
 
 from ..config import get_settings
-from ..events import broker
+from ..events import publish
 from ..models import DinderVote, Product, Recipe, RecipeIngredient, RecipeKind, RecipeStatus, WeekPlanRecipe
 from ..services import catalog, planning
 from ..units import format_qty
@@ -175,7 +175,7 @@ def create_recipe(body: RecipeIn, session: DbSession, user: CurrentUser):
     catalog.apply_recipe(session, recipe, recipe_data(body))
     _attach_remote_image(recipe, body.image_url)
     session.commit()
-    broker.publish("recipes")
+    publish(session, "recipes")
     return recipe_out(session, recipe)
 
 
@@ -189,9 +189,9 @@ def update_recipe(recipe_id: int, body: RecipeIn, session: DbSession, _user: Cur
     _attach_remote_image(recipe, body.image_url)
     week_ids = _resync_weeks(session, recipe.id)
     session.commit()
-    broker.publish("recipes")
+    publish(session, "recipes")
     for week_id in week_ids:
-        broker.publish("week", week_id=week_id)
+        publish(session, "week", week_id=week_id)
     return recipe_out(session, recipe)
 
 
@@ -216,11 +216,11 @@ def delete_recipe(recipe_id: int, session: DbSession, _user: CurrentUser) -> Non
         planning.sync_recipe_items(session, week_id)
     session.commit()
     catalog.delete_image(image)
-    broker.publish("recipes")
+    publish(session, "recipes")
     for week_id in week_ids:
-        broker.publish("week", week_id=week_id)
+        publish(session, "week", week_id=week_id)
     if votes_deleted or week_ids:
-        broker.publish("dinder")
+        publish(session, "dinder")
 
 
 @router.post("/api/recipes/{recipe_id}/image")
@@ -235,7 +235,7 @@ async def upload_image(recipe_id: int, file: UploadFile, session: DbSession, _us
     recipe.image_path = name
     session.add(recipe)
     session.commit()
-    broker.publish("recipes")
+    publish(session, "recipes")
     return recipe_out(session, recipe)
 
 
@@ -245,7 +245,10 @@ def list_tags(session: DbSession, _user: CurrentUser, kind: RecipeKind = RecipeK
 
 
 @router.get("/api/images/{name}")
-def get_image(name: str, _user: CurrentUser) -> FileResponse:
+def get_image(name: str, session: DbSession, _user: CurrentUser) -> FileResponse:
+    # Photos are served only through a recipe of the household.
+    if session.exec(select(Recipe.id).where(Recipe.image_path == name)).first() is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "image not found")
     images = get_settings().images_dir.resolve()
     path = (images / name).resolve()
     if path.parent != images or not path.is_file():

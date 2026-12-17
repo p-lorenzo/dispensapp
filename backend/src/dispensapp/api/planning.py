@@ -6,8 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import col, func, select
 
-from ..config import get_settings
-from ..events import broker
+from ..events import publish
 from ..models import (
     ItemSource,
     Product,
@@ -21,6 +20,7 @@ from ..models import (
     WeekPlanRecipe,
 )
 from ..services import catalog, planning
+from ..tenancy import current_household
 from ..units import format_amounts, format_qty, to_base
 from .deps import CurrentUser, DbSession
 from .recipes import summary
@@ -56,6 +56,7 @@ def _week(session: DbSession, week_id: int) -> WeekPlan:
 
 
 def _user_names(session: DbSession) -> dict[int, str]:
+    # Not limited to current members: whoever moved away still signs what they did here.
     return {u.id: u.display_name for u in session.exec(select(User))}
 
 
@@ -69,7 +70,7 @@ def week_out(session: DbSession, week: WeekPlan) -> WeekOut:
         .order_by(col(WeekPlanRecipe.cooked), col(WeekPlanRecipe.added_at))
     ).all()
     names = _user_names(session)
-    household = get_settings().household_servings
+    household = current_household(session).servings
     open_items = session.exec(
         select(func.count())
         .select_from(ShoppingItem)
@@ -92,7 +93,7 @@ def week_out(session: DbSession, week: WeekPlan) -> WeekOut:
             for entry, recipe, last in rows
         ],
         open_items=open_items,
-        household_servings=get_settings().household_servings,
+        household_servings=current_household(session).servings,
     )
 
 
@@ -128,8 +129,8 @@ def close_active_week(session: DbSession, _user: CurrentUser) -> WeekOut:
     new_week = planning.close_active_week(session)
     session.commit()
     session.refresh(new_week)
-    broker.publish("week", week_id=new_week.id)
-    broker.publish("dinder")
+    publish(session, "week", week_id=new_week.id)
+    publish(session, "dinder")
     return week_out(session, new_week)
 
 
@@ -145,11 +146,11 @@ def add_to_week(week_id: int, body: PlanEntryIn, session: DbSession, user: Curre
     if recipe is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "recipe not found")
     planning.add_recipe_to_week(
-        session, week, recipe, body.servings, user.id, get_settings().household_servings
+        session, week, recipe, body.servings, user.id, current_household(session).servings
     )
     session.commit()
-    broker.publish("week", week_id=week.id)
-    broker.publish("dinder")
+    publish(session, "week", week_id=week.id)
+    publish(session, "dinder")
     return week_out(session, week)
 
 
@@ -166,7 +167,7 @@ def update_week_entry(
     if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "recipe not in this week")
     recipe = session.get(Recipe, recipe_id)
-    household = get_settings().household_servings
+    household = current_household(session).servings
     if body.servings is not None:
         servings = (
             body.servings
@@ -186,8 +187,8 @@ def update_week_entry(
     planning.set_cooked_units(entry, recipe, cooked_units, household)
     session.add(entry)
     session.commit()
-    broker.publish("week", week_id=week.id)
-    broker.publish("dinder")
+    publish(session, "week", week_id=week.id)
+    publish(session, "dinder")
     return week_out(session, week)
 
 
@@ -196,8 +197,8 @@ def remove_from_week(week_id: int, recipe_id: int, session: DbSession, _user: Cu
     week = _week(session, week_id)
     planning.remove_recipe_from_week(session, week, recipe_id)
     session.commit()
-    broker.publish("week", week_id=week.id)
-    broker.publish("dinder")
+    publish(session, "week", week_id=week.id)
+    publish(session, "dinder")
     return week_out(session, week)
 
 
@@ -294,7 +295,7 @@ def add_item(week_id: int, body: ItemIn, session: DbSession, _user: CurrentUser)
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     session.commit()
-    broker.publish("week", week_id=week.id)
+    publish(session, "week", week_id=week.id)
     product = session.get(Product, item.product_id)
     return _item_out(item, product, _recipe_meta(session), _user_names(session))
 
@@ -312,7 +313,7 @@ def accept_suggestion(
         session, week, name=product.name, qty=rec.qty, unit=rec.unit, source=ItemSource.recurring
     )
     session.commit()
-    broker.publish("week", week_id=week.id)
+    publish(session, "week", week_id=week.id)
     return _item_out(item, product, _recipe_meta(session), _user_names(session))
 
 
@@ -336,7 +337,7 @@ def update_item(item_id: int, body: ItemPatch, session: DbSession, user: Current
         )
     session.add(item)
     session.commit()
-    broker.publish("week", week_id=item.week_plan_id)
+    publish(session, "week", week_id=item.week_plan_id)
     product = session.get(Product, item.product_id)
     return _item_out(item, product, _recipe_meta(session), _user_names(session))
 
@@ -353,7 +354,7 @@ def delete_item(item_id: int, session: DbSession, _user: CurrentUser) -> None:
     week_id = item.week_plan_id
     session.delete(item)
     session.commit()
-    broker.publish("week", week_id=week_id)
+    publish(session, "week", week_id=week_id)
 
 
 # --- recurring items ---------------------------------------------------------------
@@ -409,9 +410,9 @@ def create_recurring(body: RecurringIn, session: DbSession, _user: CurrentUser) 
                     source=ItemSource.recurring,
                 )
             )
-        broker.publish("week", week_id=week.id)
+        publish(session, "week", week_id=week.id)
     session.commit()
-    broker.publish("recurring")
+    publish(session, "recurring")
     return _recurring_out(rec, product)
 
 
@@ -431,7 +432,7 @@ def update_recurring(
         rec.mode = body.mode
     session.add(rec)
     session.commit()
-    broker.publish("recurring")
+    publish(session, "recurring")
     return _recurring_out(rec, session.get(Product, rec.product_id))
 
 
@@ -441,4 +442,4 @@ def delete_recurring(recurring_id: int, session: DbSession, _user: CurrentUser) 
     if rec:
         session.delete(rec)
         session.commit()
-        broker.publish("recurring")
+        publish(session, "recurring")

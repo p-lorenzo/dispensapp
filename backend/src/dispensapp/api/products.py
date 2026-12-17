@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import col, func, select
 
-from ..events import broker
+from ..events import publish
 from ..models import Product, RecipeIngredient, ShoppingItem, WeekPlanRecipe
 from ..services.catalog import DEFAULT_AISLES
 from ..services.planning import merge_products, sync_recipe_items
@@ -66,8 +66,8 @@ def update_product(product_id: int, body: ProductPatch, session: DbSession, _use
         for week_id in week_ids:
             sync_recipe_items(session, week_id)
     session.commit()
-    broker.publish("products")
-    broker.publish("week")
+    publish(session, "products")
+    publish(session, "week")
     return product_out(product)
 
 
@@ -81,10 +81,10 @@ def merge_product(
         code = status.HTTP_404_NOT_FOUND if "not found" in str(exc) else status.HTTP_422_UNPROCESSABLE_CONTENT
         raise HTTPException(code, str(exc)) from exc
     session.commit()
-    broker.publish("products")
-    broker.publish("recipes")
-    broker.publish("recurring")
-    broker.publish("week")
+    publish(session, "products")
+    publish(session, "recipes")
+    publish(session, "recurring")
+    publish(session, "week")
     return product_out(target)
 
 

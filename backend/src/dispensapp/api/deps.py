@@ -1,7 +1,7 @@
 """Authentication dependencies.
 
 Two ways in: the session cookie (PWA) or a personal bearer token (iOS Shortcut,
-import agents). Both resolve to the same User.
+import agents). Both resolve to the same User, and bind the database session to its household.
 """
 
 from typing import Annotated
@@ -10,15 +10,29 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlmodel import Session, select
 
 from ..db import get_session
-from ..models import AuthSession, User, utcnow
+from ..models import AuthSession, Household, User, utcnow
 from ..security import hash_token
+from ..tenancy import enter_household
 
 SESSION_COOKIE = "dispensapp_session"
 
 DbSession = Annotated[Session, Depends(get_session)]
 
 
+def has_access(user: User, household: Household) -> bool:
+    return user.disabled_at is None and household.disabled_at is None
+
+
 def current_user(request: Request, session: DbSession) -> User:
+    user = _authenticate(request, session)
+    household = session.get(Household, user.household_id)
+    if not has_access(user, household):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "access disabled")
+    enter_household(session, household)
+    return user
+
+
+def _authenticate(request: Request, session: Session) -> User:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         token_hash = hash_token(auth[7:].strip())

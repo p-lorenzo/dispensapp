@@ -7,7 +7,6 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Europe/Rome}
-      DISPENSAPP_HOUSEHOLD_SERVINGS: ${DISPENSAPP_HOUSEHOLD_SERVINGS:-2}
       # Keep true behind HTTPS (Caddy / Cloudflare Tunnel); false only for plain-HTTP testing.
       DISPENSAPP_COOKIE_SECURE: ${DISPENSAPP_COOKIE_SECURE:-true}
     volumes:

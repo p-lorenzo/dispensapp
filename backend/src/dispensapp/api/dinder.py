@@ -5,11 +5,11 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, status
 from sqlmodel import col, select
 
-from ..config import get_settings
-from ..events import broker
+from ..events import publish
 from ..models import DinderSession, DinderVote, MealSlot, Recipe, User, WeekPlanRecipe
 from ..services import dinder as dinder_svc
 from ..services import planning
+from ..tenancy import current_household
 from .deps import CurrentUser, DbSession
 from .recipes import summary
 from .schemas import DinderCardOut, DinderResetIn, DinderSlotOut, DinderTodayOut, DinderVoteIn
@@ -78,7 +78,7 @@ def _slot_out(session: DbSession, state: dict, meal_slot: MealSlot) -> DinderSlo
     voted_count = len(my_voted_ids & valid_ids)
     total_count = len(valid_ids)
 
-    household = get_settings().household_servings
+    household = current_household(session).servings
     if my_completed:
         rem_mains: list[DinderCardOut] = []
         rem_sides: list[DinderCardOut] = []
@@ -163,7 +163,7 @@ def vote(meal_slot: MealSlot, body: DinderVoteIn, session: DbSession, user: Curr
     except dinder_svc.DinderConflictError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     session.commit()
-    broker.publish("dinder", meal_slot=meal_slot.value)
+    publish(session, "dinder", meal_slot=meal_slot.value)
     return _today_out(session, user)
 
 
@@ -175,7 +175,7 @@ def undo_vote(meal_slot: MealSlot, session: DbSession, user: CurrentUser) -> Din
     except dinder_svc.DinderConflictError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     session.commit()
-    broker.publish("dinder", meal_slot=meal_slot.value)
+    publish(session, "dinder", meal_slot=meal_slot.value)
     return _today_out(session, user)
 
 
@@ -187,5 +187,5 @@ def reset(meal_slot: MealSlot, body: DinderResetIn, session: DbSession, user: Cu
     except dinder_svc.DinderConflictError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     session.commit()
-    broker.publish("dinder", meal_slot=meal_slot.value)
+    publish(session, "dinder", meal_slot=meal_slot.value)
     return _today_out(session, user)
