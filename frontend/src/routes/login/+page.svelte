@@ -14,12 +14,12 @@
 		busy = true;
 		error = '';
 		try {
-			session.user = await api.post<User>('/api/auth/login', { username, password });
-			session.checked = true;
+			await session.set(await api.post<User>('/api/auth/login', { username, password }));
 			await goto('/');
 		} catch (err) {
 			const status = err instanceof ApiError ? err.status : 0;
 			if (status === 401) error = 'Credenziali non valide';
+			else if (status === 403) error = 'Questo account è disattivato.';
 			else if (status === 429) error = 'Troppi tentativi. Riprova tra qualche minuto.';
 			else error = 'Server non raggiungibile';
 		} finally {

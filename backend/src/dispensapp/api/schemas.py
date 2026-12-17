@@ -1,11 +1,23 @@
 """Request/response bodies. Kept separate from tables so the API can evolve on its own."""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
-from ..models import ImportStatus, ItemSource, MealSlot, RecipeKind, RecipeStatus, RecurringMode, SourceType
+from ..models import (
+    ImportStatus,
+    ItemSource,
+    MealSlot,
+    Module,
+    RecipeKind,
+    RecipeStatus,
+    RecurringMode,
+    SourceType,
+)
+
+Password = Annotated[str, Field(min_length=8, max_length=200)]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 
 class LoginIn(BaseModel):
@@ -13,11 +25,33 @@ class LoginIn(BaseModel):
     password: str
 
 
+class HouseholdOut(BaseModel):
+    id: int
+    name: str
+    servings: int
+    modules: list[Module]
+
+
+class HouseholdPatch(BaseModel):
+    servings: int = Field(ge=1, le=20)
+
+
+class ProfilePatch(BaseModel):
+    display_name: Name
+
+
+class PasswordChangeIn(BaseModel):
+    current: str
+    new: Password
+
+
 class UserOut(BaseModel):
     id: int
     username: str
     display_name: str
     has_api_token: bool
+    is_admin: bool
+    household: HouseholdOut
 
 
 class TokenOut(BaseModel):

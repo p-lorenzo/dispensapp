@@ -9,6 +9,7 @@ from sqlmodel import col, func, select
 from ..events import publish
 from ..models import (
     ItemSource,
+    Module,
     Product,
     Recipe,
     RecipeKind,
@@ -20,10 +21,10 @@ from ..models import (
     WeekPlanRecipe,
 )
 from ..services import catalog, planning
-from ..tenancy import current_household
+from ..tenancy import current_household, module_on
 from ..units import format_amounts, format_qty, to_base
 from .deps import CurrentUser, DbSession
-from .recipes import summary
+from .recipes import get_recipe_or_404, summary
 from .schemas import (
     ItemIn,
     ItemPatch,
@@ -69,6 +70,7 @@ def week_out(session: DbSession, week: WeekPlan) -> WeekOut:
         .where(WeekPlanRecipe.week_plan_id == week.id)
         .order_by(col(WeekPlanRecipe.cooked), col(WeekPlanRecipe.added_at))
     ).all()
+    pets = module_on(session, Module.pets)
     names = _user_names(session)
     household = current_household(session).servings
     open_items = session.exec(
@@ -91,6 +93,7 @@ def week_out(session: DbSession, week: WeekPlan) -> WeekOut:
                 added_by=names.get(entry.added_by_id),
             )
             for entry, recipe, last in rows
+            if pets or recipe.kind != RecipeKind.pet
         ],
         open_items=open_items,
         household_servings=current_household(session).servings,
@@ -142,9 +145,7 @@ def get_week(week_id: int, session: DbSession, _user: CurrentUser) -> WeekOut:
 @router.post("/weeks/{week_id}/recipes")
 def add_to_week(week_id: int, body: PlanEntryIn, session: DbSession, user: CurrentUser) -> WeekOut:
     week = _week(session, week_id)
-    recipe = session.get(Recipe, body.recipe_id)
-    if recipe is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "recipe not found")
+    recipe = get_recipe_or_404(session, body.recipe_id)
     planning.add_recipe_to_week(
         session, week, recipe, body.servings, user.id, current_household(session).servings
     )

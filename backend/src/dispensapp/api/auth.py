@@ -4,21 +4,54 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlmodel import select
 
 from ..config import get_settings
+from ..events import publish
 from ..models import AuthSession, Household, User, utcnow
-from ..security import UNKNOWN_USER_HASH, hash_token, new_token, verify_password
+from ..security import UNKNOWN_USER_HASH, hash_password, hash_token, new_token, verify_password
 from ..throttle import client_key
 from .deps import SESSION_COOKIE, CurrentUser, DbSession, has_access
-from .schemas import LoginIn, TokenOut, UserOut
+from .schemas import HouseholdOut, LoginIn, PasswordChangeIn, ProfilePatch, TokenOut, UserOut
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-def user_out(user: User) -> UserOut:
+def user_out(session: DbSession, user: User) -> UserOut:
+    household = session.get(Household, user.household_id)
     return UserOut(
         id=user.id,
         username=user.username,
         display_name=user.display_name,
         has_api_token=user.api_token_hash is not None,
+        is_admin=user.is_admin,
+        household=HouseholdOut.model_validate(household, from_attributes=True),
+    )
+
+
+def end_sessions(session: DbSession, user: User, keep: str | None = None) -> None:
+    """Sign a user out everywhere, except for the session with the cookie value `keep`."""
+    for auth_session in session.exec(select(AuthSession).where(AuthSession.user_id == user.id)):
+        if not keep or auth_session.id != hash_token(keep):
+            session.delete(auth_session)
+
+
+def start_session(session: DbSession, response: Response, user: User) -> None:
+    """Sign a user in on this device; the caller commits."""
+    settings = get_settings()
+    token = new_token()
+    session.add(
+        AuthSession(
+            id=hash_token(token),
+            user_id=user.id,
+            expires_at=utcnow() + timedelta(days=settings.session_days),
+        )
+    )
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=settings.session_days * 86400,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/",
     )
 
 
@@ -43,26 +76,9 @@ def login(body: LoginIn, request: Request, response: Response, session: DbSessio
     throttle.release(client, username)
     if not has_access(user, session.get(Household, user.household_id)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "access disabled")
-    settings = get_settings()
-    token = new_token()
-    session.add(
-        AuthSession(
-            id=hash_token(token),
-            user_id=user.id,
-            expires_at=utcnow() + timedelta(days=settings.session_days),
-        )
-    )
+    start_session(session, response, user)
     session.commit()
-    response.set_cookie(
-        SESSION_COOKIE,
-        token,
-        max_age=settings.session_days * 86400,
-        httponly=True,
-        secure=settings.cookie_secure,
-        samesite="lax",
-        path="/",
-    )
-    return user_out(user)
+    return user_out(session, user)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -75,8 +91,28 @@ def logout(request: Request, response: Response, session: DbSession) -> None:
 
 
 @router.get("/me")
-def me(user: CurrentUser) -> UserOut:
-    return user_out(user)
+def me(user: CurrentUser, session: DbSession) -> UserOut:
+    return user_out(session, user)
+
+
+@router.patch("/me")
+def update_profile(body: ProfilePatch, user: CurrentUser, session: DbSession) -> UserOut:
+    user.display_name = body.display_name
+    session.add(user)
+    session.commit()
+    publish(session, "household")
+    return user_out(session, user)
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(body: PasswordChangeIn, request: Request, user: CurrentUser, session: DbSession) -> None:
+    """Signs out every other device."""
+    if not verify_password(body.current, user.password_hash):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong password")
+    user.password_hash = hash_password(body.new)
+    session.add(user)
+    end_sessions(session, user, keep=request.cookies.get(SESSION_COOKIE))
+    session.commit()
 
 
 @router.post("/token")

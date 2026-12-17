@@ -4,16 +4,32 @@
  * Pages read `live.v.<topic>` inside an $effect and refetch when it changes, so a
  * check-off on one phone shows up on the other within a second.
  */
-type Topic = 'recipes' | 'week' | 'products' | 'recurring' | 'dinder' | 'imports';
+type Topic = 'recipes' | 'week' | 'products' | 'recurring' | 'dinder' | 'imports' | 'household';
 
 class Live {
-	v = $state<Record<Topic, number>>({ recipes: 0, week: 0, products: 0, recurring: 0, dinder: 0, imports: 0 });
+	v = $state<Record<Topic, number>>({
+		recipes: 0,
+		week: 0,
+		products: 0,
+		recurring: 0,
+		dinder: 0,
+		imports: 0,
+		household: 0
+	});
 	connected = $state(false);
 	online = $state(typeof navigator === 'undefined' ? true : navigator.onLine);
 	#source: EventSource | null = null;
+	#listening = false;
 
 	start() {
 		if (this.#source) return;
+		this.#listen();
+		this.#connect();
+	}
+
+	#listen() {
+		if (this.#listening) return;
+		this.#listening = true;
 		window.addEventListener('online', () => {
 			this.online = true;
 			this.bumpAll();
@@ -23,7 +39,6 @@ class Live {
 			// Mobile browsers freeze background tabs; catch up when the app is reopened.
 			if (document.visibilityState === 'visible') this.bumpAll();
 		});
-		this.#connect();
 	}
 
 	stop() {

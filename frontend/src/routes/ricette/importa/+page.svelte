@@ -5,7 +5,7 @@
 	import type { ImportJob, ImportStatus } from '#lib/types.ts';
 
 	const STATUS: Record<ImportStatus, string> = {
-		queued: '⏳ In coda',
+		queued: '⏳ In attesa: può volerci qualche ora',
 		running: '⚙️ In elaborazione…',
 		done: '✓ Da rivedere',
 		failed: '⚠️ Non riuscita'

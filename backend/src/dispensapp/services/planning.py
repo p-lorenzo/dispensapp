@@ -9,6 +9,7 @@ from sqlmodel import Session, col, select
 
 from ..models import (
     ItemSource,
+    Module,
     Product,
     Recipe,
     RecipeIngredient,
@@ -20,6 +21,7 @@ from ..models import (
     WeekPlanRecipe,
     utcnow,
 )
+from ..tenancy import module_on
 from ..units import parse_quick_add, round_for_shopping, to_base
 from .catalog import get_or_create_product
 
@@ -109,6 +111,9 @@ def _plan_rows(session: Session, week_id: int):
         .where(WeekPlanRecipe.week_plan_id == week_id)
         .order_by(col(WeekPlanRecipe.added_at), col(RecipeIngredient.position))
     )
+    # With the module off, pet recipes stay planned but out of the open list. Past weeks keep theirs.
+    if not module_on(session, Module.pets) and session.get(WeekPlan, week_id).closed_at is None:
+        stmt = stmt.where(Recipe.kind != RecipeKind.pet)
     return session.exec(stmt).all()
 
 

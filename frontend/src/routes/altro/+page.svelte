@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api } from '#lib/api.ts';
+	import { api, ApiError, isNetworkError } from '#lib/api.ts';
 	import { weekLabel } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
+	import { flushQueue } from '#lib/offline.ts';
 	import { session } from '#lib/session.svelte.ts';
-	import type { Product, Recurring, RecurringMode, User, WeekBrief } from '#lib/types.ts';
+	import type { Household, Product, Recurring, RecurringMode, User, WeekBrief } from '#lib/types.ts';
 
 	let recurring = $state<Recurring[]>([]);
 	let products = $state<Product[]>([]);
@@ -21,6 +22,11 @@
 	let newMode = $state<RecurringMode>('auto');
 	let token = $state('');
 	let error = $state('');
+	let displayName = $state(session.user?.display_name ?? '');
+	let currentPassword = $state('');
+	let newPassword = $state('');
+	let accountMessage = $state('');
+	let accountError = $state('');
 
 	$effect(() => {
 		void live.v.recurring;
@@ -101,13 +107,55 @@
 	async function newToken() {
 		if (session.user?.has_api_token && !confirm('Il token attuale smetterà di funzionare. Continuare?')) return;
 		token = (await api.post<{ token: string }>('/api/auth/token')).token;
-		session.user = await api.get<User>('/api/auth/me');
+		await session.load();
 	}
 
+	async function saveAccount(action: () => Promise<unknown>, done: string) {
+		accountMessage = accountError = '';
+		try {
+			await action();
+			accountMessage = done;
+		} catch (err) {
+			if (isNetworkError(err)) accountError = 'Serve la connessione.';
+			else if (err instanceof ApiError && err.status === 403) accountError = 'La password attuale non è corretta.';
+			else accountError = 'Salvataggio non riuscito.';
+		}
+	}
+
+	const setServings = (servings: number) =>
+		saveAccount(async () => {
+			const household = await api.patch<Household>('/api/household', { servings });
+			if (session.user) session.user = { ...session.user, household };
+		}, '');
+
+	const saveName = (e: SubmitEvent) => {
+		e.preventDefault();
+		return saveAccount(
+			async () => session.set(await api.patch<User>('/api/auth/me', { display_name: displayName })),
+			'Nome aggiornato.'
+		);
+	};
+
+	const changePassword = (e: SubmitEvent) => {
+		e.preventDefault();
+		return saveAccount(async () => {
+			await api.post('/api/auth/password', { current: currentPassword, new: newPassword });
+			currentPassword = newPassword = '';
+		}, 'Password cambiata. Gli altri dispositivi dovranno accedere di nuovo.');
+	};
+
 	async function logout() {
-		await api.post('/api/auth/logout');
-		session.user = null;
-		await goto('/login');
+		accountError = '';
+		try {
+			// Needs the connection, so ticks made offline are sent before this device forgets them.
+			if (await flushQueue()) throw new TypeError('offline');
+			await session.logout();
+			await goto('/login');
+		} catch (err) {
+			accountError = isNetworkError(err)
+				? 'Sei offline: potrai uscire quando torna la connessione, così non perdi le spunte della spesa.'
+				: 'Uscita non riuscita.';
+		}
 	}
 </script>
 
@@ -116,6 +164,24 @@
 		<h1>Altro</h1>
 		<span class="muted small">{session.user?.display_name} {live.connected ? '🟢' : '⚪'}</span>
 	</header>
+
+	{#if session.user}
+		{@const household = session.user.household}
+		<section class="card household">
+			<div class="spread">
+				<strong>🏠 {household.name}</strong>
+				{#if session.user.is_admin}<a class="btn small" href="/admin">Gestisci famiglie</a>{/if}
+			</div>
+			<div class="spread">
+				<span>Persone a tavola<br /><span class="muted small">Cambia anche le quantità della settimana in corso.</span></span>
+				<div class="stepper">
+					<button disabled={household.servings <= 1} onclick={() => setServings(household.servings - 1)} aria-label="Una persona in meno">−</button>
+					<span>{household.servings}</span>
+					<button disabled={household.servings >= 20} onclick={() => setServings(household.servings + 1)} aria-label="Una persona in più">+</button>
+				</div>
+			</div>
+		</section>
+	{/if}
 
 	<h2>Prodotti ricorrenti</h2>
 	<p class="muted small">
@@ -188,7 +254,30 @@
 		{/each}
 	</ul>
 
-	<h2>Accesso da Scorciatoie e agenti</h2>
+	<h2>Account</h2>
+	{#if accountMessage}<p class="banner" role="status">{accountMessage}</p>{/if}
+	{#if accountError}<p class="banner error" role="alert">{accountError}</p>{/if}
+	<form class="row" onsubmit={saveName}>
+		<input bind:value={displayName} required maxlength="60" aria-label="Il tuo nome" autocomplete="name" />
+		<button class="btn" disabled={displayName.trim() === session.user?.display_name}>Salva</button>
+	</form>
+	<details>
+		<summary>Cambia password</summary>
+		<form class="stack" onsubmit={changePassword}>
+			<input type="text" value={session.user?.username} autocomplete="username" hidden readonly />
+			<label class="field">
+				<span>Password attuale</span>
+				<input type="password" bind:value={currentPassword} autocomplete="current-password" required />
+			</label>
+			<label class="field">
+				<span>Nuova password (almeno 8 caratteri)</span>
+				<input type="password" bind:value={newPassword} autocomplete="new-password" minlength="8" required />
+			</label>
+			<button class="btn">Cambia password</button>
+		</form>
+	</details>
+	<details>
+	<summary>Accesso da Scorciatoie e agenti</summary>
 	<p class="muted small">
 		Token personale per la Scorciatoia iOS e per gli agenti che importano ricette (header
 		<code>Authorization: Bearer …</code>).
@@ -197,8 +286,7 @@
 		<p class="banner">Copialo ora, non verrà più mostrato:<br /><code class="token">{token}</code></p>
 	{/if}
 	<button class="btn" onclick={newToken}>{session.user?.has_api_token ? 'Rigenera token' : 'Crea token'}</button>
-
-	<h2>Account</h2>
+	</details>
 	<button class="btn danger" onclick={logout}>Esci</button>
 </main>
 
@@ -258,6 +346,19 @@
 		max-width: 46%;
 		padding: 0.3rem 0.4rem;
 		font-size: 0.9rem;
+	}
+	.household {
+		margin-top: 1rem;
+		padding: 0.75rem 0.9rem;
+		display: grid;
+		gap: 0.75rem;
+	}
+	details {
+		margin: 0.75rem 0;
+	}
+	summary {
+		cursor: pointer;
+		margin-bottom: 0.5rem;
 	}
 	.grow {
 		flex: 1;
