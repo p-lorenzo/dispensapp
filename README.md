@@ -38,6 +38,23 @@ recipes through the API (see [Importing recipes](#importing-recipes-agents)).
 - Check/uncheck accepts a client timestamp (`at`); the server applies last-write-wins so offline
   replays never override a newer change from the other phone.
 
+## Households and accounts
+
+The admin manages everything in *Altro → Gestisci famiglie* (`/admin`):
+
+- **Households:** create, rename, switch modules, export to ZIP, copy recipes from another household.
+  Disabling one blocks sign-in and is reversible. Deleting is permanent, needs a disabled household
+  and its name typed in; the household of an admin is protected.
+- **Accounts:** inviting someone creates a single-use link (7 days) where they choose a password.
+  Password resets work the same way (24 hours) and sign out other devices once used. Accounts are
+  disabled rather than deleted, so the household history keeps its names.
+- The dashboard shows counts, not content. Exports and recipe copies do give the admin that content.
+- `/api/admin` accepts only the browser session, never personal API tokens.
+
+Every member can change the household servings, their display name and their password.
+
+The first account, and any admin, are created from the command line (see [Deployment](#deployment)).
+
 ## Layout
 
 ```
@@ -137,6 +154,8 @@ Main endpoints:
 | `POST` | `/api/dinder/today/{meal_slot}/votes` | Record a swipe (`{"recipe_id": 1, "liked": true}`). |
 | `DELETE` | `/api/dinder/today/{meal_slot}/votes/last` | Undo last swipe before results are revealed. |
 | `POST` | `/api/dinder/today/{meal_slot}/reset` | Reset swipes (`{"scope": "me" | "all"}`). |
+| — | `/api/admin/…` | Households and accounts, see [above](#households-and-accounts). |
+| `POST` | `/api/auth/link`, `/api/auth/link/accept` | Read an invitation or reset link / choose the password and sign in. |
 | `PATCH` | `/api/household` | Servings of the household; the open week keeps its number of meals. |
 | `GET` | `/api/events` | SSE change notifications (`topic`: recipes, week, products, recurring, dinder, imports, household). |
 

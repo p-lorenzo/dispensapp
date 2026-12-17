@@ -54,6 +54,87 @@ class UserOut(BaseModel):
     household: HouseholdOut
 
 
+class LinkIn(BaseModel):
+    token: str
+
+
+class LinkAcceptIn(LinkIn):
+    password: Password
+
+
+class LinkPreviewOut(BaseModel):
+    username: str
+    display_name: str
+    household: str
+    # False for a password reset.
+    is_invite: bool
+
+
+class LinkOut(BaseModel):
+    token: str
+    expires_at: datetime
+
+
+class AccountIn(BaseModel):
+    username: Annotated[
+        str, StringConstraints(strip_whitespace=True, to_lower=True, pattern=r"^[a-z0-9._-]{2,30}$")
+    ]
+    display_name: Name
+
+
+class AccountPatch(BaseModel):
+    household_id: int | None = None
+    disabled: bool | None = None
+
+
+class AccountOut(BaseModel):
+    id: int
+    username: str
+    display_name: str
+    is_admin: bool
+    # Invited, no password chosen yet.
+    pending: bool
+    disabled: bool
+    link_expires_at: datetime | None
+
+
+class NewAccountOut(BaseModel):
+    account: AccountOut
+    link: LinkOut
+
+
+class AdminHouseholdIn(BaseModel):
+    name: Name
+    servings: int = Field(default=2, ge=1, le=20)
+
+
+class AdminHouseholdPatch(BaseModel):
+    name: Name | None = None
+    modules: list[Module] | None = None
+    disabled: bool | None = None
+
+
+class AdminHouseholdOut(HouseholdOut):
+    disabled: bool
+    created_at: datetime
+    recipes: int
+    products: int
+    weeks: int
+    members: list[AccountOut]
+
+
+class CopyRecipesIn(BaseModel):
+    source_id: int
+    # All reviewed recipes when missing.
+    recipe_ids: list[int] | None = None
+
+
+class CopyRecipesOut(BaseModel):
+    copied: int
+    # Already there, by link or title.
+    skipped: int
+
+
 class TokenOut(BaseModel):
     token: str
 

@@ -379,8 +379,11 @@
 	}
 	.new {
 		display: grid;
-		grid-template-columns: 1fr 4.5rem 4.5rem auto 48px;
+		grid-template-columns: 4.5rem 4.5rem 1fr 48px;
 		gap: 0.35rem;
+	}
+	.new input:first-child {
+		grid-column: 1 / -1;
 	}
 	.new input,
 	.new select {

@@ -26,6 +26,38 @@ export interface User {
 	household: Household;
 }
 
+export interface Account {
+	id: number;
+	username: string;
+	display_name: string;
+	is_admin: boolean;
+	/** Invited, no password chosen yet. */
+	pending: boolean;
+	disabled: boolean;
+	link_expires_at: string | null;
+}
+
+export interface AccountLink {
+	token: string;
+	expires_at: string;
+}
+
+export interface AdminHousehold extends Household {
+	disabled: boolean;
+	created_at: string;
+	recipes: number;
+	products: number;
+	weeks: number;
+	members: Account[];
+}
+
+export interface LinkPreview {
+	username: string;
+	display_name: string;
+	household: string;
+	is_invite: boolean;
+}
+
 export interface Product {
 	id: number;
 	name: string;

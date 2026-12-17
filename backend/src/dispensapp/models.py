@@ -105,6 +105,15 @@ class AuthSession(SQLModel, table=True):
     expires_at: datetime
 
 
+class AccessLink(SQLModel, table=True):
+    """Single-use link to choose a password: an invitation or a reset. One per account."""
+
+    # sha256 of the token in the link; the raw token is never stored.
+    id: str = Field(primary_key=True)
+    user_id: int = Field(foreign_key="user.id", unique=True)
+    expires_at: datetime
+
+
 class Product(SQLModel, table=True):
     __table_args__ = (UniqueConstraint("household_id", "name", name="uq_product_household_name"),)
 
