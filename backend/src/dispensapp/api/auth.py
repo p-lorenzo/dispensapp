@@ -4,10 +4,10 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlmodel import select
 
 from ..config import get_settings
-from ..models import AuthSession, User, utcnow
+from ..models import AuthSession, Household, User, utcnow
 from ..security import UNKNOWN_USER_HASH, hash_token, new_token, verify_password
 from ..throttle import client_key
-from .deps import SESSION_COOKIE, CurrentUser, DbSession
+from .deps import SESSION_COOKIE, CurrentUser, DbSession, has_access
 from .schemas import LoginIn, TokenOut, UserOut
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -37,10 +37,12 @@ def login(body: LoginIn, request: Request, response: Response, session: DbSessio
             status.HTTP_429_TOO_MANY_REQUESTS, "too many login attempts", headers={"Retry-After": str(wait)}
         )
     user = session.exec(select(User).where(User.username == username)).first()
-    valid = verify_password(body.password, user.password_hash if user else UNKNOWN_USER_HASH)
+    valid = verify_password(body.password, (user and user.password_hash) or UNKNOWN_USER_HASH)
     if user is None or not valid:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid credentials")
     throttle.release(client, username)
+    if not has_access(user, session.get(Household, user.household_id)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "access disabled")
     settings = get_settings()
     token = new_token()
     session.add(

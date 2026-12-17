@@ -17,6 +17,7 @@ from ..models import (
     WeekPlanRecipe,
     utcnow,
 )
+from ..tenancy import current_household
 from ..units import format_qty
 from . import catalog, planning
 
@@ -91,7 +92,18 @@ def _slot_sessions(
 
 
 def _all_users(session: Session) -> list[User]:
-    return list(session.exec(select(User).order_by(col(User.id))).all())
+    """Household members who can vote: matches must not wait for invited or disabled accounts."""
+    return list(
+        session.exec(
+            select(User)
+            .where(
+                User.household_id == current_household(session).id,
+                col(User.disabled_at).is_(None),
+                User.password_hash != "",
+            )
+            .order_by(col(User.id))
+        ).all()
+    )
 
 
 def _is_results_ready(all_users: list[User], sessions: list[DinderSession]) -> bool:

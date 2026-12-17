@@ -1,6 +1,6 @@
 # dispensapp
 
-Self-hosted PWA for a two-person household: a shared **recipe catalog**, the **weekly plan**
+Self-hosted PWA for one or more households, each with its own **recipe catalog**, the **weekly plan**
 (the set of recipes picked for the week) and the **shopping list** generated from it, plus
 manual and recurring items (milk, coffee, snacks).
 
@@ -12,13 +12,14 @@ recipes through the API (see [Importing recipes](#importing-recipes-agents)).
 
 | Term | Meaning |
 |---|---|
+| Household | A family. Owns its catalog, products, weeks, lists and imports; nothing is shared with the others. An account belongs to one household. |
 | Recipe | Catalog entry (`kind=human` or `kind=pet`). `status=draft` means imported and awaiting human review; drafts are hidden from the catalog until approved. Pet recipes are authored per 1 day and scaled by planned days. |
 | Product | Canonical item (`name` lowercased) shared by recipe ingredients and list items. Owns the supermarket **aisle** and the **pantry staple** flag. |
 | Pantry staple | Always at home (salt, oil). Excluded from generated lists, shown under "Controlla in dispensa". Common ones are flagged automatically on creation. |
 | Week | Manual planning/shopping cycle (`closed_at = NULL` for the single active cycle). Closing it archives the cycle and starts a clean one. |
 | Dinder | Tinder-style daily lunch/dinner matcher over the active week's remaining recipes (mains, then sides); matches unlock only when all household members finish. |
 | Shopping item | One row of a week's list. `source` is `recipe` (derived from the plan), `recurring` or `manual`. |
-| Plan unit | What a week entry is planned and cooked in: a **day** for pet recipes, a **household meal** (`DISPENSAPP_HOUSEHOLD_SERVINGS` servings) for human ones. `cooked_units` counts the units prepared so far; `cooked` is true once all are. Cooking never changes the shopping list, which always covers the whole plan. |
+| Plan unit | What a week entry is planned and cooked in: a **day** for pet recipes, a **household meal** (the servings set on the household) for human ones. `cooked_units` counts the units prepared so far; `cooked` is true once all are. Cooking never changes the shopping list, which always covers the whole plan. |
 | Recurring item | `auto`: added to every new week. `suggest`: offered as a one-tap chip. |
 
 ### Shopping list rules
@@ -27,7 +28,7 @@ recipes through the API (see [Importing recipes](#importing-recipes-agents)).
   Rows are matched on `(product, base unit, for_pets)` so pet ingredients stay separate from human
   ones and checked state survives recomputation; a checked row whose quantity grows is unchecked again.
 - Human recipe quantities are scaled by `plan servings / recipe servings` (default plan servings:
-  `DISPENSAPP_HOUSEHOLD_SERVINGS`). Pet recipes default to 1 day and scale by planned days.
+  the household servings). Pet recipes default to 1 day and scale by planned days.
 - Units are normalised to `g` / `ml` (kg, l, cl, dl converted). Kitchen units (cucchiaio…) are
   canonicalised but never converted. Countable units (pieces, mazzetto, barattolo…) are rounded up.
 - Manual quick-add parses `2 latte`, `500 g farina`, `farina 1 kg`, `uova x6`, and merges into an
@@ -51,7 +52,7 @@ scripts/   Dev helpers (demo seed).
 # backend (http://127.0.0.1:8000)
 cd backend
 export DISPENSAPP_DATA_DIR=./data DISPENSAPP_COOKIE_SECURE=false DISPENSAPP_API_DOCS=true
-echo 'password123' | uv run dispensapp create-user lorenzo --display-name Lorenzo
+echo 'password123' | uv run dispensapp create-user lorenzo --display-name Lorenzo --admin
 uv run uvicorn dispensapp.main:app --reload
 uv run pytest && uv run ruff check src tests
 
@@ -74,19 +75,25 @@ cd backend && DISPENSAPP_DATA_DIR=./data uv run python -c \
 
 Migrations run automatically at startup.
 
+### Household isolation
+
+`tenancy.py` binds each database session to the household of the signed-in user and filters every
+ORM query on household data, so endpoints do not add their own conditions. A query without a
+household raises. `tests/test_households.py` calls every endpoint from another household and fails
+when a new endpoint is not listed there. Core statements (`Model.__table__`) are **not** filtered.
+
 ## Deployment
 
 ```bash
 # Create the data dir first: Docker would create it as root, and the app runs as uid 1000.
 mkdir -p data
 docker compose up -d --build
-echo 'a-long-password' | docker exec -i dispensapp /app/.venv/bin/dispensapp create-user lorenzo --display-name Lorenzo
+echo 'a-long-password' | docker exec -i dispensapp /app/.venv/bin/dispensapp create-user lorenzo --display-name Lorenzo --admin
 ```
 
 | Variable | Default | Notes |
 |---|---|---|
 | `DISPENSAPP_DATA_DIR` | `/data` | SQLite database and recipe images. Back up this directory. |
-| `DISPENSAPP_HOUSEHOLD_SERVINGS` | `2` | Default servings when a recipe is added to the week. |
 | `DISPENSAPP_COOKIE_SECURE` | `true` | Must stay `true` behind HTTPS. |
 | `DISPENSAPP_SESSION_DAYS` | `180` | Login lifetime. |
 | `DISPENSAPP_CLIENT_IP_HEADER` | — | Header with the real client address, used to throttle logins. Set it only when a trusted proxy overwrites it (`CF-Connecting-IP` behind Cloudflare); without it all users behind a proxy share one limit. |

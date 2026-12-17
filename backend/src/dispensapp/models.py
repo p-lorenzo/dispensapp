@@ -60,13 +60,41 @@ class ImportStatus(StrEnum):
     failed = "failed"
 
 
+class Module(StrEnum):
+    """Optional features, switched on per household by the admin."""
+
+    pets = "pets"
+    dinder = "dinder"
+    imports = "imports"
+
+
+class Household(SQLModel, table=True):
+    """A family: owns its catalog, weeks and lists. Nothing is shared between households."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    # Servings of a meal at home; recipes are scaled to this by default.
+    servings: int = 2
+    modules: list[str] = Field(
+        default_factory=lambda: [Module.imports.value], sa_column=Column(JSON, nullable=False)
+    )
+    # Members of a disabled household cannot sign in; its data is kept.
+    disabled_at: datetime | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class User(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
+    household_id: int = Field(foreign_key="household.id", index=True)
+    # Manages households and accounts. Gives no access to the data of other households.
+    is_admin: bool = False
     username: str = Field(unique=True, index=True)
     display_name: str
-    password_hash: str
+    # Empty until the invited person chooses a password.
+    password_hash: str = ""
     # sha256 of the personal API token (iOS Shortcut, import agents).
     api_token_hash: str | None = Field(default=None, index=True)
+    disabled_at: datetime | None = None
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -78,9 +106,13 @@ class AuthSession(SQLModel, table=True):
 
 
 class Product(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("household_id", "name", name="uq_product_household_name"),)
+
     id: int | None = Field(default=None, primary_key=True)
+    # On tables with household_id, tenancy.py fills it in when the row is saved.
+    household_id: int = Field(default=None, foreign_key="household.id", index=True)
     # Lowercased, whitespace-collapsed; the identity used for merging.
-    name: str = Field(unique=True, index=True)
+    name: str = Field(index=True)
     label: str
     aisle: str | None = None
     # Always at home (salt, oil): left out of generated lists, shown as "check pantry".
@@ -89,11 +121,14 @@ class Product(SQLModel, table=True):
 
 
 class Recipe(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("household_id", "source_url", name="uq_recipe_household_source_url"),)
+
     id: int | None = Field(default=None, primary_key=True)
+    household_id: int = Field(default=None, foreign_key="household.id", index=True)
     kind: RecipeKind = Field(default=RecipeKind.human, index=True)
     title: str
     source_type: SourceType = SourceType.manual
-    source_url: str | None = Field(default=None, unique=True)
+    source_url: str | None = None
     image_path: str | None = None
     servings: int | None = None
     prep_minutes: int | None = None
@@ -124,6 +159,7 @@ class ImportJob(SQLModel, table=True):
     """A link waiting to be turned into a draft recipe by the external importer."""
 
     id: int | None = Field(default=None, primary_key=True)
+    household_id: int = Field(default=None, foreign_key="household.id", index=True)
     url: str = Field(index=True)
     # Caption or recipe text pasted by the user, for sources the importer cannot read.
     text: str | None = None
@@ -139,9 +175,10 @@ class ImportJob(SQLModel, table=True):
 
 class WeekPlan(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
+    household_id: int = Field(default=None, foreign_key="household.id", index=True)
     # Date the cycle was opened.
     week_start: date = Field(index=True)
-    # NULL means this is the active cycle; set when closed manually.
+    # NULL means this is the household's active cycle; set when closed manually.
     closed_at: datetime | None = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=utcnow)
 

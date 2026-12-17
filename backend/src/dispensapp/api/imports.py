@@ -10,9 +10,10 @@ from fastapi.responses import JSONResponse
 from sqlmodel import col, select
 
 from ..config import get_settings
-from ..events import broker
-from ..models import ImportJob, ImportStatus, Recipe, RecipeKind, RecipeStatus, utcnow
+from ..events import publish
+from ..models import Household, ImportJob, ImportStatus, Recipe, RecipeKind, RecipeStatus, utcnow
 from ..services import catalog, imports
+from ..tenancy import enter_all_households, enter_household
 from .deps import CurrentUser, DbSession
 from .recipes import recipe_data
 from .schemas import ImportClaimOut, ImportCompleteIn, ImportFailIn, ImportIn, ImportOut, ImportRetryIn
@@ -23,12 +24,13 @@ router = APIRouter(prefix="/api/imports", tags=["imports"])
 logging.getLogger("uvicorn.access").addFilter(lambda record: "/api/imports/claim" not in record.getMessage())
 
 
-def require_worker(request: Request) -> None:
-    """The worker has its own secret: it can drain the queue but not act as a user."""
+def require_worker(request: Request, session: DbSession) -> None:
+    """The worker has its own secret: it can drain the queue of every household but not act as a user."""
     expected = get_settings().importer_token
     given = request.headers.get("authorization", "")
     if not expected or not hmac.compare_digest(given.encode(), f"Bearer {expected}".encode()):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid importer token")
+    enter_all_households(session)
 
 
 def _out(job: ImportJob, title: str | None) -> ImportOut:
@@ -51,9 +53,11 @@ def _get(session: DbSession, job_id: int) -> ImportJob:
 
 
 def _leased(session: DbSession, job_id: int, attempt: int) -> ImportJob:
+    """The job the worker is reporting on. From here on only its household is visible."""
     job = _get(session, job_id)
     if job.status != ImportStatus.running or job.attempts != attempt:
         raise HTTPException(status.HTTP_409_CONFLICT, "import lease lost")
+    enter_household(session, session.get(Household, job.household_id))
     return job
 
 
@@ -86,7 +90,7 @@ def create_import(body: ImportIn, session: DbSession, user: CurrentUser):
     job = ImportJob(url=url, text=(body.text or "").strip() or None, created_by_id=user.id)
     session.add(job)
     session.commit()
-    broker.publish("imports")
+    publish(session, "imports")
     return _out(job, None)
 
 
@@ -100,7 +104,7 @@ def retry_import(job_id: int, body: ImportRetryIn, session: DbSession, _user: Cu
         job.text = text
     session.add(job)
     session.commit()
-    broker.publish("imports")
+    publish(session, "imports")
     return _out(job, None)
 
 
@@ -109,7 +113,7 @@ def delete_import(job_id: int, session: DbSession, _user: CurrentUser) -> None:
     """Drop the queue entry only; an imported recipe stays in the catalog."""
     session.delete(_get(session, job_id))
     session.commit()
-    broker.publish("imports")
+    publish(session, "imports")
 
 
 # --- worker -----------------------------------------------------------------
@@ -121,7 +125,8 @@ def claim_import(session: DbSession, recover: bool = False) -> ImportClaimOut | 
     job = imports.claim_next(session, recover)
     if job is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
-    broker.publish("imports")
+    enter_household(session, session.get(Household, job.household_id))
+    publish(session, "imports")
     return ImportClaimOut(
         id=job.id,
         attempt=job.attempts,
@@ -152,9 +157,9 @@ def complete_import(job_id: int, body: ImportCompleteIn, session: DbSession) -> 
     job.status, job.recipe_id, job.error, job.updated_at = ImportStatus.done, recipe.id, None, utcnow()
     session.add(job)
     session.commit()
-    broker.publish("recipes")
-    broker.publish("products")
-    broker.publish("imports")
+    publish(session, "recipes")
+    publish(session, "products")
+    publish(session, "imports")
     return _out(job, recipe.title)
 
 
@@ -164,5 +169,5 @@ def fail_import(job_id: int, body: ImportFailIn, session: DbSession) -> ImportOu
     job.status, job.error, job.updated_at = ImportStatus.failed, body.error, utcnow()
     session.add(job)
     session.commit()
-    broker.publish("imports")
+    publish(session, "imports")
     return _out(job, None)

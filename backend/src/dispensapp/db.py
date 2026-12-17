@@ -9,6 +9,7 @@ from alembic.config import Config
 from sqlalchemy import Engine, event
 from sqlmodel import Session, create_engine
 
+from . import tenancy  # noqa: F401 - installs household isolation on every session
 from .config import get_settings
 
 

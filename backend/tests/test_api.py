@@ -615,8 +615,8 @@ def test_merge_products_consolidates_recipes_and_shopping(client, week, session)
     from dispensapp.models import Product
 
     # Simulate two pre-existing duplicate products in the DB.
-    p_target = Product(name="cipolla", label="Cipolla", aisle="Frutta e verdura")
-    p_source = Product(name="cipolla dorata", label="Cipolla dorata", aisle="Frutta e verdura")
+    p_target = Product(household_id=1, name="cipolla", label="Cipolla", aisle="Frutta e verdura")
+    p_source = Product(household_id=1, name="cipolla dorata", label="Cipolla dorata")
     session.add(p_target)
     session.add(p_source)
     session.commit()
