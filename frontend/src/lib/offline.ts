@@ -51,6 +51,12 @@ export function queueToggle(op: ToggleOp) {
 	saveOps([...pendingOps().filter((o) => o.itemId !== op.itemId), op]);
 }
 
+export function clearQueuedToggle(itemId: number) {
+	const ops = pendingOps();
+	const next = ops.filter((o) => o.itemId !== itemId);
+	if (next.length !== ops.length) saveOps(next);
+}
+
 /** Replays queued toggles; stops at the first network failure. Returns how many are left. */
 export async function flushQueue(): Promise<number> {
 	let ops = pendingOps();

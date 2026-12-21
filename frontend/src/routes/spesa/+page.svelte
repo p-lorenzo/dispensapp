@@ -1,25 +1,59 @@
 <script lang="ts">
-	import { api, isNetworkError } from '#lib/api.ts';
+	import { api, ApiError, isNetworkError } from '#lib/api.ts';
 	import { weekLabel } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
-	import { applyPending, cachedShopping, cacheShopping, flushQueue, queueToggle } from '#lib/offline.ts';
+	import {
+		applyPending,
+		cachedShopping,
+		cacheShopping,
+		clearQueuedToggle,
+		flushQueue,
+		queueToggle
+	} from '#lib/offline.ts';
+	import {
+		applyToggleOverrides,
+		copyPlainText,
+		formatOpenItemsText,
+		partitionShopping,
+		type ToggleOverride
+	} from '#lib/shopping.ts';
 	import { activeWeek } from '#lib/week.svelte.ts';
 	import type { Product, Shopping, ShoppingItem } from '#lib/types.ts';
 
 	const UNASSIGNED = 'Da classificare';
 
+	interface InflightToggle extends ToggleOverride {
+		seq: number;
+	}
+
 	let data = $state<Shopping | null>(null);
 	let fromCache = $state(false);
 	let hideChecked = $state(false);
+	let copied = $state(false);
 	let text = $state('');
 	let suggestions = $state<Product[]>([]);
 	let aisles = $state<string[]>([]);
 	let error = $state('');
 
-	const allItems = $derived(data?.sections.flatMap((s) => s.items) ?? []);
-	const done = $derived(allItems.filter((i) => i.checked).length);
+	const inflight = new Map<number, InflightToggle>();
+	let toggleSeq = 0;
+	let lastToggleMs = 0;
+	let loadSeq = 0;
+	let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const partitioned = $derived(partitionShopping(data?.sections ?? []));
+	const openSections = $derived(partitioned.openSections);
+	const checkedItems = $derived(partitioned.checkedItems);
+	const openCount = $derived(openSections.reduce((sum, s) => sum + s.items.length, 0));
+	const done = $derived(checkedItems.length);
+	const total = $derived(openCount + done);
+
+	function applyLocalState(source: Shopping): Shopping {
+		return applyToggleOverrides(applyPending(source), inflight);
+	}
 
 	async function load() {
+		const req = ++loadSeq;
 		const LAST_WEEK = 'dispensapp:last-week';
 		const stored = localStorage.getItem(LAST_WEEK);
 		let weekId: number | null = activeWeek.week?.id ?? (stored ? Number(stored) : null);
@@ -28,14 +62,17 @@
 			weekId = (await activeWeek.load()).id;
 			localStorage.setItem(LAST_WEEK, String(weekId));
 			const fresh = await api.get<Shopping>(`/api/weeks/${weekId}/shopping`);
-			cacheShopping(fresh);
-			data = applyPending(fresh);
+			if (req !== loadSeq) return;
+			const merged = applyLocalState(fresh);
+			cacheShopping(merged);
+			data = merged;
 			fromCache = false;
 			error = '';
 		} catch (err) {
+			if (req !== loadSeq) return;
 			const cached = weekId ? cachedShopping(weekId) : null;
 			if (cached) {
-				data = applyPending(cached);
+				data = applyLocalState(cached);
 				fromCache = true;
 			} else {
 				error = isNetworkError(err) ? 'Offline e nessuna lista salvata su questo telefono.' : 'Errore nel caricamento.';
@@ -56,6 +93,10 @@
 		api.get<string[]>('/api/aisles').then((a) => (aisles = a)).catch(() => {});
 	});
 
+	$effect(() => () => {
+		if (copiedTimer) clearTimeout(copiedTimer);
+	});
+
 	function patchLocal(id: number, change: Partial<ShoppingItem>) {
 		if (!data) return;
 		data = {
@@ -69,15 +110,63 @@
 	}
 
 	async function toggle(item: ShoppingItem) {
-		const checked = !item.checked;
-		const at = new Date().toISOString();
-		patchLocal(item.id, { checked });
+		const prevChecked = item.checked;
+		const prevUpdatedAt = item.updated_at;
+		const checked = !prevChecked;
+		lastToggleMs = Math.max(Date.now(), lastToggleMs + 1);
+		const at = new Date(lastToggleMs).toISOString();
+		const seq = ++toggleSeq;
+		const hadInflight = inflight.has(item.id);
+
+		error = '';
+		inflight.set(item.id, { checked, updated_at: at, seq });
+		patchLocal(item.id, { checked, updated_at: at });
+
 		try {
-			await api.patch(`/api/shopping/items/${item.id}`, { checked, at });
+			const updated = await api.patch<ShoppingItem>(`/api/shopping/items/${item.id}`, { checked, at });
+			clearQueuedToggle(item.id);
+			if (inflight.get(item.id)?.seq === seq) {
+				inflight.delete(item.id);
+				patchLocal(item.id, {
+					checked: updated.checked,
+					checked_by: updated.checked_by,
+					updated_at: updated.updated_at
+				});
+			}
 		} catch (err) {
-			if (isNetworkError(err)) queueToggle({ itemId: item.id, checked, at });
-			else load();
+			if (isNetworkError(err)) {
+				if (inflight.get(item.id)?.seq === seq) {
+					queueToggle({ itemId: item.id, checked, at });
+					inflight.delete(item.id);
+				}
+				return;
+			}
+			if (inflight.get(item.id)?.seq === seq) {
+				inflight.delete(item.id);
+				patchLocal(item.id, { checked: prevChecked, updated_at: prevUpdatedAt });
+				error = `Aggiornamento di "${item.label}" non riuscito.`;
+				if (hadInflight || (err instanceof ApiError && err.status === 404)) {
+					void load();
+				}
+			}
 		}
+	}
+
+	async function copyOpenItems() {
+		const exportText = formatOpenItemsText(openSections);
+		if (!exportText) return;
+		error = '';
+		const ok = await copyPlainText(exportText);
+		if (!ok) {
+			error = 'Impossibile copiare negli appunti.';
+			return;
+		}
+		copied = true;
+		if (copiedTimer) clearTimeout(copiedTimer);
+		copiedTimer = setTimeout(() => {
+			copied = false;
+			copiedTimer = null;
+		}, 2000);
 	}
 
 	async function add(e?: SubmitEvent) {
@@ -131,16 +220,58 @@
 	}
 </script>
 
+{#snippet itemRow(item: ShoppingItem, showAislePicker: boolean)}
+	<li class:checked={item.checked}>
+		<button
+			class="tick"
+			onclick={() => toggle(item)}
+			aria-pressed={item.checked}
+			aria-label="{item.checked ? 'Togli spunta' : 'Spunta'} {item.label}"
+		>
+			<span class="box" aria-hidden="true">{item.checked ? '✓' : ''}</span>
+			<span class="text">
+				<span class="label">
+					{item.label}
+					{#if item.for_pets}<span class="pet-badge">🐾 Pets</span>{/if}
+				</span>
+				{#if recipesHint(item)}<span class="hint">{recipesHint(item)}</span>{/if}
+			</span>
+			<span class="qty">{item.display_qty}</span>
+		</button>
+		{#if showAislePicker && !fromCache}
+			<select class="aisle" aria-label="Reparto di {item.label}" onchange={(e) => setAisle(item, e.currentTarget.value)}>
+				<option value="">Reparto…</option>
+				{#each aisles as a (a)}<option value={a}>{a}</option>{/each}
+			</select>
+		{/if}
+		{#if item.source !== 'recipe' && !fromCache}
+			<button class="icon-btn del" onclick={() => removeItem(item)} aria-label="Elimina {item.label}">✕</button>
+		{/if}
+	</li>
+{/snippet}
+
 <main class="page">
 	<header class="spread">
 		<div>
 			<h1>Spesa</h1>
 			{#if data}<p class="muted small" style="margin:0.1rem 0 0">{weekLabel(data.week_start, data.closed_at)}</p>{/if}
 		</div>
-		{#if allItems.length}
-			<button class="chip" class:on={hideChecked} onclick={() => (hideChecked = !hideChecked)}>
-				{done}/{allItems.length} presi
-			</button>
+		{#if total}
+			<div class="header-actions">
+				{#if openCount}
+					<button
+						class="chip"
+						class:on={copied}
+						onclick={copyOpenItems}
+						aria-label="Copia articoli da acquistare"
+					>
+						{copied ? 'Copiati ✓' : 'Copia lista'}
+					</button>
+				{/if}
+				<button class="chip" class:on={hideChecked} onclick={() => (hideChecked = !hideChecked)}>
+					{done}/{total} presi
+				</button>
+			</div>
 		{/if}
 	</header>
 
@@ -175,47 +306,43 @@
 		</div>
 	{/if}
 
-	{#if data && allItems.length === 0}
+	{#if data && total === 0}
 		<div class="empty">
 			<p>Lista vuota.</p>
 			<p class="small">Scegli le ricette della settimana o aggiungi qualcosa qui sopra.</p>
 		</div>
 	{/if}
 
-	{#each data?.sections ?? [] as section (section.aisle)}
-		{@const visible = hideChecked ? section.items.filter((i) => !i.checked) : section.items}
-		{#if visible.length}
-			<section>
-				<h2>{section.aisle}</h2>
-				<ul class="card">
-					{#each visible as item (item.id)}
-						<li class:checked={item.checked}>
-							<button class="tick" onclick={() => toggle(item)} aria-pressed={item.checked} aria-label="{item.checked ? 'Togli spunta' : 'Spunta'} {item.label}">
-								<span class="box" aria-hidden="true">{item.checked ? '✓' : ''}</span>
-								<span class="text">
-									<span class="label">
-										{item.label}
-										{#if item.for_pets}<span class="pet-badge">🐾 Pets</span>{/if}
-									</span>
-									{#if recipesHint(item)}<span class="hint">{recipesHint(item)}</span>{/if}
-								</span>
-								<span class="qty">{item.display_qty}</span>
-							</button>
-							{#if section.aisle === UNASSIGNED && !fromCache}
-								<select class="aisle" aria-label="Reparto di {item.label}" onchange={(e) => setAisle(item, e.currentTarget.value)}>
-									<option value="">Reparto…</option>
-									{#each aisles as a (a)}<option value={a}>{a}</option>{/each}
-								</select>
-							{/if}
-							{#if item.source !== 'recipe' && !fromCache}
-								<button class="icon-btn del" onclick={() => removeItem(item)} aria-label="Elimina {item.label}">✕</button>
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			</section>
-		{/if}
+	{#each openSections as section (section.aisle)}
+		<section>
+			<h2>{section.aisle}</h2>
+			<ul class="card">
+				{#each section.items as item (item.id)}
+					{@render itemRow(item, section.aisle === UNASSIGNED)}
+				{/each}
+			</ul>
+		</section>
 	{/each}
+
+	{#if data && total > 0 && openCount === 0}
+		<div class="empty done-all">
+			<p>Tutto acquistato!</p>
+			{#if hideChecked}
+				<p class="small">Tocca "{done}/{total} presi" in alto per mostrare gli articoli acquistati.</p>
+			{/if}
+		</div>
+	{/if}
+
+	{#if !hideChecked && checkedItems.length}
+		<section class="checked-section">
+			<h2>Acquistati ({checkedItems.length})</h2>
+			<ul class="card">
+				{#each checkedItems as item (item.id)}
+					{@render itemRow(item, false)}
+				{/each}
+			</ul>
+		</section>
+	{/if}
 
 	{#if data?.pantry_check.length}
 		<details class="pantry card">
@@ -233,6 +360,22 @@
 </main>
 
 <style>
+	.header-actions {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+	.done-all {
+		padding: 1.25rem 1rem;
+	}
+	.done-all p {
+		margin: 0.2rem 0;
+	}
+	.checked-section {
+		margin-top: 1.5rem;
+	}
 	.add {
 		display: flex;
 		gap: 0.5rem;
