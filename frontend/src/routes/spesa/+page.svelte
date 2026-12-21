@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { api, ApiError, isNetworkError } from '#lib/api.ts';
 	import { weekLabel } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
@@ -85,7 +86,9 @@
 		void live.v.products;
 		void live.v.recurring;
 		void live.online;
-		load();
+		untrack(() => {
+			void load();
+		});
 	});
 
 	$effect(() => {
