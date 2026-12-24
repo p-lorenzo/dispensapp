@@ -1,3 +1,5 @@
+import { scaleTextSegments } from './scaling.ts';
+
 const dayFmt = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' });
 const weekdayFmt = new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', month: 'short' });
 
@@ -42,20 +44,42 @@ function escapeHtml(s: string): string {
 	return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
-/** Minimal, escape-first renderer for recipe steps: paragraphs, ordered and bullet lists, **bold**. */
-export function renderSteps(md: string): string {
+export interface RenderStepsOptions {
+	scaleFactor?: number;
+	ingredientNames?: string[];
+}
+
+/** Minimal, escape-first renderer for recipe steps: headings, paragraphs, lists, **bold**, *italic*, optional dose scaling. */
+export function renderSteps(md: string, opts: RenderStepsOptions = {}): string {
+	const factor = opts.scaleFactor ?? 1;
+	const names = opts.ingredientNames ?? [];
 	const out: string[] = [];
 	let list: 'ol' | 'ul' | null = null;
 	const close = () => {
 		if (list) out.push(`</${list}>`);
 		list = null;
 	};
+	const inline = (s: string) => {
+		const escaped = scaleTextSegments(s, factor, names)
+			.map((seg) =>
+				seg.original
+					? `<mark class="scaled" title="Dose base: ${escapeHtml(seg.original)}">${escapeHtml(seg.text)}</mark>`
+					: escapeHtml(seg.text)
+			)
+			.join('');
+		return escaped
+			.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+			.replace(/(?<!\*)\*([^*\s](?:[^*]*[^*\s])?)\*(?!\*)/g, '<em>$1</em>');
+	};
 	for (const raw of md.split('\n')) {
 		const line = raw.trim();
-		const inline = (s: string) => escapeHtml(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+		const heading = line.match(/^#{1,3}\s+(.*)$/);
 		const ol = line.match(/^\d+[.)]\s+(.*)$/);
 		const ul = line.match(/^[-*•]\s+(.*)$/);
-		if (ol || ul) {
+		if (heading) {
+			close();
+			out.push(`<h3>${inline(heading[1])}</h3>`);
+		} else if (ol || ul) {
 			const kind = ol ? 'ol' : 'ul';
 			if (list !== kind) {
 				close();
